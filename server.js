@@ -42,6 +42,8 @@ const [PAGE, KC_PAGE, PH_PAGE, KT_PAGE, AM_PAGE, SUA_CANH, CHUNG] = await Promis
 
 const injectChrome = (html) =>
   html.replace(/(<\/body>\s*)?<\/html>\s*$/, () => CHUNG + SUA_CANH + '</body></html>');
+const injectChungOnly = (html) =>
+  html.replace('</body>', () => CHUNG + '</body>');
 
 // ---------- In-memory overlays (ephemeral container fallback) ----------
 const mem = {
@@ -495,6 +497,19 @@ const htmlHandler = (html) => (_req, res) => {
 };
 
 app.get(['/', '/index.html'], htmlHandler(PAGE));
+app.get(['/thu-vien', '/thu-vien/'], async (_req, res) => {
+  let tvHtml = '';
+  try {
+    tvHtml = await readUtf8('web/src/thu_vien.html');
+  } catch {
+    tvHtml = `<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Thư viện</title>
+<style>body{margin:0;background:#f6eee0;color:#17130f;font:500 16px/1.5 system-ui,sans-serif;padding:20px}main{max-width:760px;margin:0 auto;background:#fffaf1;border:1px solid #e2d5c0;border-radius:18px;padding:22px}h1{margin:0 0 8px;font-size:22px}p{margin:0;color:#62584e}code{background:#efe3ce;padding:2px 6px;border-radius:6px}</style>
+<body><main><h1>Thư viện</h1><p>Tệp <code>web/src/thu_vien.html</code> chưa có trong dự án. Khi bạn đồng bộ thêm tệp đó từ kho gốc, trang này sẽ tự động hiển thị.</p></main></body></html>`;
+  }
+  res.setHeader('content-type', 'text/html; charset=utf-8');
+  res.setHeader('cache-control', 'no-store');
+  res.send(injectChungOnly(tvHtml));
+});
 app.get(['/phim-hay', '/phim-hay/'], htmlHandler(PH_PAGE));
 app.get(['/anime', '/anime/'], htmlHandler(AM_PAGE));
 app.get(['/kich-tinh', '/kich-tinh/'], htmlHandler(KT_PAGE));
@@ -917,6 +932,40 @@ app.post('/api/kc/nen', (req, res) => {
     mem.kcNenThem = [...mem.kcNenThem.filter((x) => x.id !== id), { id, ten, k: tu, amb }];
   }
   mem.kcNenImages.set(`${id}.jpg`, Buffer.from(b64, 'base64'));
+  return res.json({ ok: true });
+});
+
+app.post('/api/kc/nen-xoa', async (req, res) => {
+  const id = String((req.body && req.body.id) || '');
+  if (!/^[a-z0-9_]{2,40}$/.test(id)) return res.status(400).json({ error: 'Chỉ xoá được nơi tự thêm.' });
+  const inMem = mem.kcNenThem.some((x) => x.id === id);
+  if (hasGitHub()) {
+    const cu = await ghJson('/contents/ke_chuyen/nen/_them.json');
+    const ds = cu ? JSON.parse(Buffer.from(cu.content.replace(/\n/g, ''), 'base64').toString('utf8')) : [];
+    if (!ds.some((x) => x.id === id) && !inMem) return res.status(400).json({ error: 'Chỉ xoá được nơi tự thêm.' });
+    if (ds.some((x) => x.id === id)) {
+      const r = await gh('/contents/ke_chuyen/nen/_them.json', {
+        method: 'PUT',
+        body: JSON.stringify({
+          message: `Nền: xoá ${id}`,
+          content: b64utf8(JSON.stringify(ds.filter((x) => x.id !== id), null, 1)),
+          sha: cu.sha,
+        }),
+      });
+      if (!r.ok) return res.status(502).json({ error: `Không xoá được: ${r.status}` });
+      const anh = await ghJson(`/contents/ke_chuyen/nen/${id}.jpg`);
+      if (anh) {
+        await gh(`/contents/ke_chuyen/nen/${id}.jpg`, {
+          method: 'DELETE',
+          body: JSON.stringify({ message: `Nền: xoá ảnh ${id}`, sha: anh.sha }),
+        });
+      }
+    }
+  } else if (!inMem) {
+    return res.status(400).json({ error: 'Chỉ xoá được nơi tự thêm.' });
+  }
+  mem.kcNenThem = mem.kcNenThem.filter((x) => x.id !== id);
+  mem.kcNenImages.delete(`${id}.jpg`);
   return res.json({ ok: true });
 });
 
