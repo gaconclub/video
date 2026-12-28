@@ -1,9 +1,9 @@
 <!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Thư viện</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font:15px/1.45 "Be Vietnam Pro",system-ui,sans-serif;background:#f3f5f9;color:#172033;display:grid;grid-template-columns:230px 1fr 320px;height:100vh}
-nav{background:#17336f;color:#fff;padding:16px 10px;overflow:auto}nav h1{font-size:20px;margin:0 8px 16px}nav a{color:#cfdcff;display:block;padding:8px}
+#ben{background:#17336f;color:#fff;padding:16px 10px;overflow:auto}#ben h1{font-size:20px;margin:0 8px 16px}
 button,input,select{font:inherit;border:1px solid #c8d0de;border-radius:6px;padding:8px 10px;background:#fff;color:inherit}button{cursor:pointer}:focus-visible{outline:3px solid #e8791e}
-nav button{display:flex;justify-content:space-between;width:100%;background:none;border:0;color:#fff;text-align:left}nav button[aria-current]{background:#fff;color:#17336f;font-weight:700}
+#ben button{display:flex;justify-content:space-between;width:100%;background:none;border:0;color:#fff;text-align:left}#ben button[aria-current]{background:#fff;color:#17336f;font-weight:700}
 main{overflow:auto;padding:16px}header{display:flex;gap:8px;position:sticky;top:-16px;background:#f3f5f9;padding:16px 0 10px}header input{flex:1}
 #luoi{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .o{text-align:left;padding:8px;overflow:hidden}.o img{width:100%;aspect-ratio:4/3;object-fit:contain;background:#e8ecf4}.o small{display:block;color:#5b667d}.o[aria-pressed=true]{border:2px solid #e8791e}
@@ -11,7 +11,7 @@ aside{background:#fff;border-left:1px solid #dbe1ec;padding:16px;overflow:auto}a
 .chinh{background:#e8791e;border-color:#e8791e;color:#fff;font-weight:700}
 @media(max-width:800px){body{display:block;height:auto}aside{border:0}}
 </style></head><body>
-<nav><h1>Thư viện</h1><div id="muc"></div><a href="/">Về trang làm video</a></nav>
+<div id="ben"><h1>Thư viện</h1><div id="muc"></div></div>
 <main><header><input id="tim" type="search" placeholder="Tìm theo tên, không cần gõ dấu" aria-label="Tìm"><select id="nhom" aria-label="Nhóm"></select><button id="them" class="chinh" hidden></button></header><p id="tb" role="status"></p><div id="luoi"></div></main>
 <aside id="ct"><p>Chọn một mục để xem, chép tên hoặc sửa.</p></aside>
 <script>
@@ -19,7 +19,7 @@ const $=i=>document.getElementById(i);
 const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
 const khongDau=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase();
 const noi=s=>$('tb').textContent=s;
-async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}),d=await r.json().catch(()=>({}));if(r.status===401)throw Error('Bạn chưa đăng nhập. Bấm "Về trang làm video", đăng nhập rồi quay lại.');if(!r.ok)throw Error(d.error||'Lỗi '+r.status);return d}
+async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}),d=await r.json().catch(()=>({}));if(r.status===401)throw Error('Bạn chưa đăng nhập. Mở mục "Vẽ tay" ở thanh menu, đăng nhập rồi quay lại.');if(!r.ok)throw Error(d.error||'Lỗi '+r.status);return d}
 // Kho vẽ bằng mã: mở trang gốc trong khung ẩn rồi đọc danh sách của nó
 function docKho(url){return new Promise((ok,loi)=>{const f=el('iframe',{src:url,hidden:true});let n=0;document.body.append(f);
  const doc=()=>{const d=f.contentDocument,k=d&&d.getElementById('khoc');if(d&&d.getElementById('kho'))d.getElementById('kho').open=true;

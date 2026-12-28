@@ -303,7 +303,7 @@ export default {
     if (p === '/' || p === '/index.html') {
       return trang(PAGE);
     }
-    if (p === '/thu-vien') return new Response(TV_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+    if (p === '/thu-vien') return new Response(TV_PAGE.replace('</body>', () => CHUNG + '</body>'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
     if (p === '/phim-hay' || p === '/phim-hay/') {
       return trang(PH_PAGE);
     }
