@@ -29,7 +29,7 @@ Bạn đang có TOPIK cấp mấy? Comment nhé, hoặc inbox Du Học Hải Dư
 
 **Nội dung chuẩn quyết định video đẹp.** Trên trang web có nút "Chép câu lệnh" để nhờ ChatGPT / Gemini viết kịch bản đúng định dạng, chỉ dùng thông tin chính thức và có ghi nguồn.
 
-## Kể chuyện – phim người que (kênh Bùi Văn Bắc · Chuyện du học)
+## Kể chuyện – phim người que
 
 Trang riêng: `/ke-chuyen`. Dán kịch bản, xem trước ngay trên máy, bấm **Tạo video có giọng đọc**.
 

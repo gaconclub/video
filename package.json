@@ -1,0 +1,16 @@
+{
+  "name": "xuong-video",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Xưởng video: dán kịch bản, ra video (migrated from Cloudflare Workers to Node.js Express)",
+  "scripts": {
+    "dev": "PORT=3000 node server.js",
+    "build": "node --check server.js",
+    "lint": "node --check server.js",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}
