@@ -1,6 +1,7 @@
 // HD Vẽ Tay – Du Học Hải Dương.
 // Trang web chỉ nhận kịch bản và chuyển lệnh; video được dựng trên GitHub Actions và lưu ở mục Releases.
 import PAGE from './page.html';
+import TV_PAGE from './thu_vien.html';
 import KC_PAGE from './ke_chuyen.html';
 import PH_PAGE from './phim_hay.html';
 import KT_PAGE from './kich_tinh.html';
@@ -302,6 +303,7 @@ export default {
     if (p === '/' || p === '/index.html') {
       return trang(PAGE);
     }
+    if (p === '/thu-vien') return new Response(TV_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
     if (p === '/phim-hay' || p === '/phim-hay/') {
       return trang(PH_PAGE);
     }
@@ -561,6 +563,17 @@ export default {
         const old = await ghJson(env, `/contents/ke_chuyen/nen/${id}.jpg`);
         const r = await gh(env, `/contents/ke_chuyen/nen/${id}.jpg`, { method: 'PUT', body: JSON.stringify({ message: `Nền: ${old ? 'thay' : 'thêm'} ${id}`, content: b64, sha: old && old.sha || undefined }) });
         if (!r.ok) return err('Không lưu được ảnh: ' + r.status, 502);
+        return json({ ok: true });
+      }
+      if (p === '/api/kc/nen-xoa' && req.method === 'POST') {   // chỉ xoá nơi tự thêm
+        const id = String((await req.json()).id || '');
+        const cu = await ghJson(env, '/contents/ke_chuyen/nen/_them.json');
+        const ds = cu ? JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(cu.content.replace(/\n/g, '')), c => c.charCodeAt(0)))) : [];
+        if (!ds.some(x => x.id === id) || !/^[a-z0-9_]{2,40}$/.test(id)) return err('Chỉ xoá được nơi tự thêm.');
+        const r = await gh(env, '/contents/ke_chuyen/nen/_them.json', { method: 'PUT', body: JSON.stringify({ message: `Nền: xoá ${id}`, content: b64utf8(JSON.stringify(ds.filter(x => x.id !== id), null, 1)), sha: cu.sha }) });
+        if (!r.ok) return err('Không xoá được: ' + r.status, 502);
+        const anh = await ghJson(env, `/contents/ke_chuyen/nen/${id}.jpg`);
+        if (anh) await gh(env, `/contents/ke_chuyen/nen/${id}.jpg`, { method: 'DELETE', body: JSON.stringify({ message: `Nền: xoá ảnh ${id}`, sha: anh.sha }) });
         return json({ ok: true });
       }
       let k = p.match(/^\/kc\/nen\/([a-z0-9_]+\.jpg)$/);

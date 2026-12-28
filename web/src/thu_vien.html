@@ -1,0 +1,57 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Thư viện</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 "Be Vietnam Pro",system-ui,sans-serif;background:#f3f5f9;color:#172033;display:grid;grid-template-columns:230px 1fr 320px;height:100vh}
+nav{background:#17336f;color:#fff;padding:16px 10px;overflow:auto}nav h1{font-size:20px;margin:0 8px 16px}nav a{color:#cfdcff;display:block;padding:8px}
+button,input,select{font:inherit;border:1px solid #c8d0de;border-radius:6px;padding:8px 10px;background:#fff;color:inherit}button{cursor:pointer}:focus-visible{outline:3px solid #e8791e}
+nav button{display:flex;justify-content:space-between;width:100%;background:none;border:0;color:#fff;text-align:left}nav button[aria-current]{background:#fff;color:#17336f;font-weight:700}
+main{overflow:auto;padding:16px}header{display:flex;gap:8px;position:sticky;top:-16px;background:#f3f5f9;padding:16px 0 10px}header input{flex:1}
+#luoi{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.o{text-align:left;padding:8px;overflow:hidden}.o img{width:100%;aspect-ratio:4/3;object-fit:contain;background:#e8ecf4}.o small{display:block;color:#5b667d}.o[aria-pressed=true]{border:2px solid #e8791e}
+aside{background:#fff;border-left:1px solid #dbe1ec;padding:16px;overflow:auto}aside img{width:100%}aside label{display:block;margin:10px 0}aside input,aside select{width:100%}
+.chinh{background:#e8791e;border-color:#e8791e;color:#fff;font-weight:700}
+@media(max-width:800px){body{display:block;height:auto}aside{border:0}}
+</style></head><body>
+<nav><h1>Thư viện</h1><div id="muc"></div><a href="/">Về trang làm video</a></nav>
+<main><header><input id="tim" type="search" placeholder="Tìm theo tên, không cần gõ dấu" aria-label="Tìm"><select id="nhom" aria-label="Nhóm"></select><button id="them" class="chinh" hidden></button></header><p id="tb" role="status"></p><div id="luoi"></div></main>
+<aside id="ct"><p>Chọn một mục để xem, chép tên hoặc sửa.</p></aside>
+<script>
+const $=i=>document.getElementById(i);
+const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
+const khongDau=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase();
+const noi=s=>$('tb').textContent=s;
+async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}),d=await r.json().catch(()=>({}));if(r.status===401)throw Error('Bạn chưa đăng nhập. Bấm "Về trang làm video", đăng nhập rồi quay lại.');if(!r.ok)throw Error(d.error||'Lỗi '+r.status);return d}
+// Kho vẽ bằng mã: mở trang gốc trong khung ẩn rồi đọc danh sách của nó
+function docKho(url){return new Promise((ok,loi)=>{const f=el('iframe',{src:url,hidden:true});let n=0;document.body.append(f);
+ const doc=()=>{const d=f.contentDocument,k=d&&d.getElementById('khoc');if(d&&d.getElementById('kho'))d.getElementById('kho').open=true;
+  if(k&&k.querySelector('button')){const ds=[];let nhom='Khác';const w=d.createTreeWalker(k,5);let x;while(x=w.nextNode()){if(x.nodeName==='BUTTON')ds.push({ten:x.textContent.trim(),nhom});else if(x.nodeType===3&&!x.parentElement.closest('button')&&x.textContent.trim())nhom=x.textContent.trim()}f.remove();ok(ds)}
+  else if(++n>40){f.remove();loi(Error('Không đọc được kho này. Kiểm tra đã đăng nhập chưa.'))}else setTimeout(doc,300)};f.onload=doc})}
+const MUC={
+ nen:{ten:'Bối cảnh phim người que',them:'Thêm bối cảnh',tai:async()=>{const d=await api('/api/kc/nen');return d.co.map(id=>{const t=d.them.find(x=>x.id===id);return{id,ten:t?t.ten:id.replace(/_/g,' '),k:t?t.k:'',amb:t?t.amb:'phong',rieng:!!t,nhom:t?'Tự thêm':'Có sẵn',anh:`/kc/nen/${id}.jpg`}})}},
+ nv:{ten:'Nhân vật Phim hay',tai:async()=>{const d=await api('/api/ph/catalog');return d.actor.map((ten,i)=>({ten,i,rieng:d.added.includes(ten),nhom:d.added.includes(ten)?'Tự thêm':'Có sẵn',anh:`/ph/nv/${i}.png`}))}},
+ am:{ten:'Anime: cảnh, nhân vật, cử chỉ',tai:()=>docKho('/anime')},
+ kt:{ten:'Kịch tính: nhân vật, bối cảnh',tai:()=>docKho('/kich-tinh')}};
+let dang='nen',nho={};
+function ve(){const q=khongDau($('tim').value),n=$('nhom').value,ds=(nho[dang]||[]).filter(x=>(!n||x.nhom===n)&&khongDau(x.ten+' '+(x.k||'')).includes(q));
+ $('luoi').replaceChildren(...ds.map(x=>{const b=el('button',{className:'o'});if(x.anh)b.append(el('img',{src:x.anh,loading:'lazy',alt:''}));b.append(x.ten,el('small',{textContent:x.nhom}));b.onclick=()=>{for(const o of $('luoi').children)o.ariaPressed=o===b;chiTiet(x)};return b}));
+ noi(ds.length+' mục')}
+async function mo(m,moi){dang=m;for(const b of $('muc').children)b.ariaCurrent=b.dataset.m===m?'page':null;$('them').hidden=!MUC[m].them;$('them').textContent=MUC[m].them||'';$('ct').replaceChildren('Chọn một mục để xem, chép tên hoặc sửa.');$('luoi').replaceChildren();noi('Đang tải...');
+ try{if(moi)delete nho[m];nho[m]=nho[m]||await MUC[m].tai();if(dang!==m)return;$('nhom').replaceChildren(el('option',{value:'',textContent:'Tất cả nhóm'}),...[...new Set(nho[m].map(x=>x.nhom))].map(t=>el('option',{textContent:t})));ve()}catch(e){noi(e.message)}}
+const nut=(t,f,c='')=>el('button',{textContent:t,className:c,onclick:f});
+const o=(nhan,e)=>el('label',{},nhan,e);
+function chiTiet(x){const p=$('ct');p.replaceChildren(el('h2',{textContent:x.ten}));if(x.anh)p.append(el('img',{src:x.anh,alt:x.ten}));
+ p.append(nut('Chép tên',()=>navigator.clipboard.writeText(x.ten).then(()=>noi('Đã chép tên'))));
+ if(dang==='nen')suaNen(x);
+ else if(dang==='nv')p.append(el('p',{},el('a',{href:'/phim-hay',textContent:'Thêm nhân vật mới ở trang Phim hay'})),...(x.rieng?[nut('Xoá nhân vật',async()=>{if(!confirm('Xoá '+x.ten+'?'))return;try{await api('/api/ph/xoa-nv',{ten:x.ten});mo('nv',true)}catch(e){noi(e.message)}})]:[]));
+ else p.append(el('p',{textContent:'Mục này được vẽ bằng mã nên ở đây chỉ xem, tìm và chép tên.'}))}
+function anhJpg(src){return new Promise((ok,loi)=>{const i=new Image;i.onload=()=>{const c=el('canvas'),m=(nho.nen||[])[0],r=new Image;const xong=()=>{c.width=r.naturalWidth||i.width;c.height=r.naturalHeight||i.height;const s=Math.max(c.width/i.width,c.height/i.height);c.getContext('2d').drawImage(i,(c.width-i.width*s)/2,(c.height-i.height*s)/2,i.width*s,i.height*s);ok(c.toDataURL('image/jpeg',.88))};r.onload=r.onerror=xong;r.src=m?m.anh:''};i.onerror=()=>loi(Error('Không mở được ảnh'));i.src=src})}
+function suaNen(x){const moi=!x.id,ten=el('input',{value:x.ten&&!moi?x.ten:'',maxLength:40}),k=el('input',{value:x.k||'',maxLength:200}),amb=el('input',{value:x.amb||'phong'}),tep=el('input',{type:'file',accept:'image/*'}),p=$('ct');
+ if(moi||x.rieng)p.append(o('Tên nơi',ten),o('Từ khoá, cách nhau bằng dấu phẩy',k),o('Mã âm thanh nền',amb));
+ p.append(o(moi?'Ảnh':'Thay ảnh (để trống nếu giữ ảnh cũ)',tep));
+ const luu=nut(moi?'Thêm bối cảnh':'Lưu thay đổi',async()=>{try{const f=tep.files[0];if(moi&&!f)throw Error('Chọn ảnh trước');if((moi||x.rieng)&&ten.value.trim().length<3)throw Error('Tên cần ít nhất 3 chữ');
+  luu.disabled=true;noi('Đang lưu...');const b={id:x.id||'n_'+Date.now().toString(36),b64:await anhJpg(f?URL.createObjectURL(f):x.anh)};if(moi||x.rieng)b.moi={ten:ten.value,k:k.value,amb:amb.value};await api('/api/kc/nen',b);await mo('nen',true);noi('Đã lưu')}catch(e){noi(e.message);luu.disabled=false}},'chinh');p.append(luu);
+ if(x.rieng)p.append(' ',nut('Xoá',async()=>{if(!confirm('Xoá bối cảnh '+x.ten+'?'))return;try{await api('/api/kc/nen-xoa',{id:x.id});mo('nen',true)}catch(e){noi(e.message)}}))}
+$('them').onclick=()=>{$('ct').replaceChildren(el('h2',{textContent:'Bối cảnh mới'}));suaNen({})};
+$('tim').oninput=$('nhom').onchange=ve;
+for(const[m,v]of Object.entries(MUC)){const b=nut(v.ten,()=>mo(m));b.dataset.m=m;$('muc').append(b)}
+mo('nen');
+</script></body></html>
