@@ -56,11 +56,52 @@ const mem = {
   phatAm: null,              // lazily loaded
   kcNenImages: new Map(),    // `${id}.jpg` -> Buffer
   kcNenThem: [],             // custom backgrounds metadata
+  ktNenImages: new Map(),    // `${id}.jpg` -> Buffer (Kịch tính custom backgrounds)
+  ktNenThem: [],             // custom Kịch tính backgrounds metadata
+  thuVien: { items: [], overrides: {} }, // custom entries & metadata overrides for /thu-vien
+  thuVienImages: new Map(),  // `${id}` -> { buf: Buffer, ct: string }
   giongFiles: new Map(),     // filename -> Buffer
   phUserList: [],            // custom Phim Hay characters
   phUserImages: new Map(),   // filename -> Buffer
   jobs: new Map(),           // `${loai}-${id}` -> { id, loai, title, at, script, error, extra }
 };
+
+function checkOrigin(req, res) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  let originHost = '';
+  try {
+    originHost = new URL(origin).host.toLowerCase();
+  } catch {
+    res.status(403).json({ error: 'Nguồn yêu cầu không hợp lệ.' });
+    return false;
+  }
+  const allowed = [
+    req.headers.host,
+    ...String(req.headers['x-forwarded-host'] || '').split(','),
+  ]
+    .map((h) => String(h || '').trim().toLowerCase())
+    .filter(Boolean);
+  if (allowed.length && !allowed.includes(originHost)) {
+    res.status(403).json({ error: 'Nguồn yêu cầu không khớp máy chủ.' });
+    return false;
+  }
+  return true;
+}
+
+function parseSafeImageDataUrl(raw) {
+  const m = String(raw || '').match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) return { error: 'Ảnh phải là PNG, JPG hoặc WebP.' };
+  const ct = m[1];
+  const b64 = m[2];
+  if (b64.length < 100 || b64.length > 8_000_000) return { error: 'Ảnh trống hoặc quá lớn (tối đa khoảng 6 MB).' };
+  const buf = Buffer.from(b64, 'base64');
+  const isPng = ct === 'image/png' && buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  const isJpg = ct === 'image/jpeg' && buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  const isWebp = ct === 'image/webp' && buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+  if (!isPng && !isJpg && !isWebp) return { error: 'Nội dung tệp ảnh không hợp lệ.' };
+  return { buf, ct };
+}
 
 let KHO_MEMO = null;
 
@@ -732,6 +773,7 @@ app.post('/api/ph/them-nv', async (req, res) => {
 });
 
 app.post('/api/ph/xoa-nv', (req, res) => {
+  if (!checkOrigin(req, res)) return;
   const ten = String((req.body && req.body.ten) || '');
   const keep = mem.phUserList.filter((nv) => nv.ten !== ten);
   if (keep.length === mem.phUserList.length) return res.status(400).json({ error: 'Chỉ xóa được nhân vật anh tự thêm.' });
@@ -840,7 +882,49 @@ app.get('/kt/nen/cu/:file', (req, res) => {
 });
 app.get('/kt/nen/:file', (req, res) => {
   if (!/^[a-z0-9_]+\.jpg$/.test(req.params.file)) return res.status(404).send('Không có');
+  if (mem.ktNenImages.has(req.params.file)) {
+    res.setHeader('content-type', 'image/jpeg');
+    return res.send(mem.ktNenImages.get(req.params.file));
+  }
   return sendLocalFile(res, `tong_tai/nen/${req.params.file}`, 'image/jpeg', 'private, max-age=604800');
+});
+
+app.get('/api/kt/nen', async (_req, res) => {
+  const entries = await listDirSafe('tong_tai/nen');
+  const coSet = new Set(entries.filter((e) => e.isFile() && /\.jpg$/.test(e.name)).map((e) => e.name.slice(0, -4)));
+  for (const k of mem.ktNenImages.keys()) coSet.add(k.replace(/\.jpg$/, ''));
+  res.json({ co: [...coSet].sort(), them: mem.ktNenThem });
+});
+
+app.post('/api/kt/nen', (req, res) => {
+  if (!checkOrigin(req, res)) return;
+  const b = req.body || {};
+  const id = String(b.id || '');
+  if (!/^[a-z0-9_]{2,40}$/.test(id)) return res.status(400).json({ error: 'Mã bối cảnh không hợp lệ.' });
+  const b64 = String(b.b64 || '').replace(/^data:image\/jpeg;base64,/, '');
+  if (b64.length < 2000 || b64.length > 9e6 || !/^\/9j\//.test(b64)) {
+    return res.status(400).json({ error: 'Ảnh không đúng dạng JPG hoặc quá nặng.' });
+  }
+  if (b.moi) {
+    const ten = String(b.moi.ten || '').trim().slice(0, 60);
+    const tu = String(b.moi.k || '').trim().slice(0, 200);
+    const amb = String(b.moi.amb || 'phong').replace(/[^a-z]/g, '').slice(0, 20) || 'phong';
+    if (ten.length < 2) return res.status(400).json({ error: 'Tên bối cảnh quá ngắn.' });
+    mem.ktNenThem = [...mem.ktNenThem.filter((x) => x.id !== id), { id, ten, k: tu, amb }];
+  }
+  mem.ktNenImages.set(`${id}.jpg`, Buffer.from(b64, 'base64'));
+  return res.json({ ok: true, id });
+});
+
+app.post('/api/kt/nen-xoa', (req, res) => {
+  if (!checkOrigin(req, res)) return;
+  const id = String((req.body && req.body.id) || '');
+  if (!/^[a-z0-9_]{2,40}$/.test(id) || !mem.ktNenThem.some((x) => x.id === id)) {
+    return res.status(400).json({ error: 'Chỉ xoá được bối cảnh tự thêm.' });
+  }
+  mem.ktNenThem = mem.ktNenThem.filter((x) => x.id !== id);
+  mem.ktNenImages.delete(`${id}.jpg`);
+  return res.json({ ok: true });
 });
 
 app.post('/api/kt/tao', async (req, res) => {
@@ -917,6 +1001,7 @@ app.get('/api/kc/nen', async (_req, res) => {
 });
 
 app.post('/api/kc/nen', (req, res) => {
+  if (!checkOrigin(req, res)) return;
   const b = req.body || {};
   const id = String(b.id || '');
   if (!/^[a-z0-9_]{2,40}$/.test(id)) return res.status(400).json({ error: 'Mã nơi không đúng.' });
@@ -925,10 +1010,10 @@ app.post('/api/kc/nen', (req, res) => {
     return res.status(400).json({ error: 'Ảnh không đúng dạng JPG hoặc quá nặng.' });
   }
   if (b.moi) {
-    const ten = String(b.moi.ten || '').trim().slice(0, 40);
+    const ten = String(b.moi.ten || '').trim().slice(0, 60);
     const tu = String(b.moi.k || '').trim().slice(0, 200);
-    const amb = String(b.moi.amb || 'phong').replace(/[^a-z]/g, '');
-    if (ten.length < 3) return res.status(400).json({ error: 'Tên nơi quá ngắn.' });
+    const amb = String(b.moi.amb || 'phong').replace(/[^a-z]/g, '').slice(0, 20) || 'phong';
+    if (ten.length < 2) return res.status(400).json({ error: 'Tên nơi quá ngắn.' });
     mem.kcNenThem = [...mem.kcNenThem.filter((x) => x.id !== id), { id, ten, k: tu, amb }];
   }
   mem.kcNenImages.set(`${id}.jpg`, Buffer.from(b64, 'base64'));
@@ -936,6 +1021,7 @@ app.post('/api/kc/nen', (req, res) => {
 });
 
 app.post('/api/kc/nen-xoa', async (req, res) => {
+  if (!checkOrigin(req, res)) return;
   const id = String((req.body && req.body.id) || '');
   if (!/^[a-z0-9_]{2,40}$/.test(id)) return res.status(400).json({ error: 'Chỉ xoá được nơi tự thêm.' });
   const inMem = mem.kcNenThem.some((x) => x.id === id);
@@ -1095,7 +1181,8 @@ app.post('/api/nhac', async (req, res) => {
   return res.json({ ok: true, key });
 });
 
-app.post('/api/kho-them', (req, res) => {
+app.post('/api/kho-them', async (req, res) => {
+  if (!checkOrigin(req, res)) return;
   const b = req.body || {};
   const ext = String(b.ext || 'png').toLowerCase().replace(/[^a-z]/g, '');
   if (!['png', 'jpg', 'jpeg', 'webp'].includes(ext)) return res.status(400).json({ error: 'Chỉ nhận ảnh png, jpg, webp.' });
@@ -1106,15 +1193,45 @@ app.post('/api/kho-them', (req, res) => {
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   // Store immediately as available in memory for single-image uploads in local preview
   if (!b.grid) {
+    await getKhoData();
     const first = names.find((x) => x && x !== '-');
     const slug = first.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 60) || id;
     mem.khoImages.set(slug, Buffer.from(b.b64, 'base64'));
-    if (mem.khoMeta) {
-      mem.khoMeta[slug] = { ten: first, tu_khoa: (Array.isArray(b.tu_khoa) && b.tu_khoa[0]) || [] };
-    }
+    const kws = Array.isArray(b.tu_khoa)
+      ? (Array.isArray(b.tu_khoa[0]) ? b.tu_khoa[0] : b.tu_khoa)
+          .map((x) => String(x || '').trim().slice(0, 40))
+          .filter(Boolean)
+          .slice(0, 12)
+      : [];
+    mem.khoMeta[slug] = { ten: first, tu_khoa: kws, tu_them: 1 };
     KHO_MEMO = null;
+    return res.json({ ok: true, id, name: slug });
   }
   return res.json({ ok: true, id });
+});
+
+app.post('/api/kho-sua', async (req, res) => {
+  if (!checkOrigin(req, res)) return;
+  const b = req.body || {};
+  const nm = String(b.name || '').trim();
+  if (!/^[a-z0-9_]{1,80}$/.test(nm)) return res.status(400).json({ error: 'Mã hình không hợp lệ.' });
+  const kho = await getKhoData();
+  if (!kho.names.includes(nm)) return res.status(404).json({ error: 'Không tìm thấy hình trong kho.' });
+  const ten = String(b.ten || '').trim().slice(0, 80);
+  if (ten.length < 2) return res.status(400).json({ error: 'Tên hình cần ít nhất 2 ký tự.' });
+  const tu_khoa = (Array.isArray(b.tu_khoa) ? b.tu_khoa : String(b.tu_khoa || '').split(','))
+    .map((x) => String(x || '').trim().slice(0, 40))
+    .filter(Boolean)
+    .slice(0, 16);
+  const prev = mem.khoMeta[nm] || {};
+  mem.khoMeta[nm] = { ...prev, ten, tu_khoa, da_sua: 1 };
+  if (b.anh) {
+    const parsed = parseSafeImageDataUrl(b.anh);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    mem.khoImages.set(nm, parsed.buf);
+  }
+  KHO_MEMO = null;
+  return res.json({ ok: true, name: nm, meta: mem.khoMeta[nm] });
 });
 
 app.post('/api/kho-chon', (_req, res) => {
@@ -1141,7 +1258,9 @@ app.post('/api/kho-ve', async (req, res) => {
 app.get('/api/kho-cho', (_req, res) => res.json({ n: mem.khoPendingCount }));
 
 app.post('/api/kho-xoa', async (req, res) => {
+  if (!checkOrigin(req, res)) return;
   const nm = String((req.body && req.body.name) || '').replace(/[^a-z0-9_]/g, '');
+  if (!nm) return res.status(400).json({ error: 'Mã hình không hợp lệ.' });
   await getKhoData();
   mem.khoImages.delete(nm);
   if (mem.khoMeta && mem.khoMeta[nm]) delete mem.khoMeta[nm];
@@ -1156,6 +1275,172 @@ app.get('/img/kho/:name.png', (req, res) => {
     return res.send(mem.khoImages.get(req.params.name));
   }
   return sendLocalFile(res, `engine/assets/kho/${req.params.name}.png`, 'image/png', 'private, max-age=604800');
+});
+
+// ---------- THƯ VIỆN UNIFIED CRUD & CANVAS BRIDGE ----------
+const TV_SECTIONS = new Set([
+  'am_canh', 'am_vai', 'am_cuchi', 'am_netmat', 'am_dovat',
+  'kt_nv', 'kt_canh', 'kt_dovat', 'kt_cuchi', 'kt_netmat',
+  'ph_nv', 'ph_canh',
+]);
+
+app.get('/api/thuvien/muc', (_req, res) => {
+  res.json({ items: mem.thuVien.items, overrides: mem.thuVien.overrides });
+});
+
+app.post('/api/thuvien/muc', (req, res) => {
+  if (!checkOrigin(req, res)) return;
+  const b = req.body || {};
+  const section = String(b.section || '');
+  if (!TV_SECTIONS.has(section)) return res.status(400).json({ error: 'Phân mục không hợp lệ.' });
+  const rawId = String(b.id || '').trim() || `tv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+  if (!/^[a-z0-9_:-]{1,80}$/i.test(rawId)) return res.status(400).json({ error: 'Mã mục không hợp lệ.' });
+  const ten = String(b.ten || '').trim().slice(0, 80);
+  if (ten.length < 1) return res.status(400).json({ error: 'Tên mục không được để trống.' });
+  const entry = {
+    id: rawId,
+    section,
+    ten,
+    nhom: String(b.nhom || '').trim().slice(0, 48),
+    k: String(b.k || '').trim().slice(0, 240),
+    lenh: String(b.lenh || '').trim().slice(0, 180),
+    am: String(b.am || '').trim().slice(0, 40),
+    giong: String(b.giong || '').trim().slice(0, 40),
+    ghichu: String(b.ghichu || '').trim().slice(0, 500),
+    updatedAt: new Date().toISOString(),
+  };
+  let anhUrl = '';
+  if (b.anh) {
+    const parsed = parseSafeImageDataUrl(b.anh);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const imgKey = `${section}_${rawId.replace(/[^a-z0-9_-]/gi, '_')}`;
+    mem.thuVienImages.set(imgKey, parsed);
+    anhUrl = `/api/thuvien/anh/${encodeURIComponent(imgKey)}?t=${Date.now()}`;
+  }
+  if (b.la_moi) {
+    const existingIdx = mem.thuVien.items.findIndex((x) => x.section === section && x.id === rawId);
+    const saved = {
+      ...entry,
+      anh: anhUrl || (existingIdx >= 0 ? mem.thuVien.items[existingIdx].anh : ''),
+      tu_them: true,
+    };
+    if (existingIdx >= 0) mem.thuVien.items[existingIdx] = saved;
+    else mem.thuVien.items.push(saved);
+    return res.json({ ok: true, item: saved, mode: 'custom' });
+  }
+  const key = `${section}:${rawId}`;
+  const prevOv = mem.thuVien.overrides[key] || {};
+  mem.thuVien.overrides[key] = { ...entry, anh: anhUrl || prevOv.anh || '' };
+  return res.json({ ok: true, override: mem.thuVien.overrides[key], mode: 'override' });
+});
+
+app.post('/api/thuvien/muc-xoa', (req, res) => {
+  if (!checkOrigin(req, res)) return;
+  const b = req.body || {};
+  const section = String(b.section || '');
+  const id = String(b.id || '').trim();
+  if (!TV_SECTIONS.has(section) || !/^[a-z0-9_:-]{1,80}$/i.test(id)) {
+    return res.status(400).json({ error: 'Yêu cầu xoá không hợp lệ.' });
+  }
+  const key = `${section}:${id}`;
+  delete mem.thuVien.overrides[key];
+  const before = mem.thuVien.items.length;
+  mem.thuVien.items = mem.thuVien.items.filter((x) => !(x.section === section && x.id === id));
+  const imgKey = `${section}_${id.replace(/[^a-z0-9_-]/gi, '_')}`;
+  mem.thuVienImages.delete(imgKey);
+  return res.json({ ok: true, removedCustom: before !== mem.thuVien.items.length });
+});
+
+app.get('/api/thuvien/anh/:key', (req, res) => {
+  const key = String(req.params.key || '');
+  if (!/^[a-z0-9_-]{1,120}$/i.test(key)) return res.status(404).send('Không có');
+  const rec = mem.thuVienImages.get(key);
+  if (!rec) return res.status(404).send('Không có');
+  res.setHeader('content-type', rec.ct);
+  res.setHeader('cache-control', 'private, max-age=60');
+  return res.send(rec.buf);
+});
+
+app.get('/thu-vien/xem-am', (_req, res) => {
+  res.setHeader('content-type', 'text/html; charset=utf-8');
+  res.setHeader('cache-control', 'no-store');
+  res.send(`<!doctype html><html lang="vi"><meta charset="utf-8"><body style="margin:0;background:#fff">
+<script src="/am/nguoi3d.js"></script><script src="/am/mat.js"></script><script src="/am/canh.js"></script><script src="/am/phong.js"></script><script src="/am/phongtro.js"></script><script src="/am/nha.js"></script><script src="/am/dien.js"></script><script src="/am/vai.js"></script><script src="/am/quanmi.js"></script><script src="/am/do_vat.js"></script><script src="/am/kho.js"></script><script src="/am/canh_duhoc.js"></script><script src="/am/canh_cotich.js"></script><script src="/am/canh_cu.js"></script><script src="/am/canh_them.js"></script><script src="/am/cam_tay.js"></script><script src="/am/khuon.js"></script><script src="/am/cam_tay2.js"></script><script src="/am/canh_khuon.js"></script><script src="/am/hinh_do.js"></script><script src="/am/dien_vien.js"></script><script src="/am/may.js"></script><script src="/am/ghep_vai.js"></script><script src="/am/ve_them.js"></script>
+<script>(()=>{
+const COT=/^(trai_ngheo|co_tam|co_cam|di_ghe|but|vua|hoang_hau|hoang_tu|cong_chua|linh|phu_ong|me_ngheo|yeu_quai)$/;
+const slug=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,55)||'muc';
+const getCatalog=()=>({
+  canh:Object.entries(KHO||{}).filter(([,v])=>v&&!v.tu&&v.ten).map(([id,v])=>({id:slug(id),rawId:id,ten:v.ten,nhom:v.kenh==='cotich'?'Cảnh cổ tích':'Cảnh du học',k:v.b||'',am:v.b||'',lenh:'CẢNH: '+v.ten})),
+  vai:Object.entries(VAI||{}).filter(([,v])=>v&&v.ten&&!v.tu).map(([id,v])=>({id:slug(v.id||id),rawId:v.id||id,ten:v.ten,nhom:COT.test(v.id||id)?'Cổ tích':'Hiện đại / Du học',k:'',lenh:'VAI: '+v.ten+' = '+v.ten})),
+  nghe:Object.entries(typeof NGHE!=='undefined'?NGHE:{}).map(([ten,mota])=>({id:'nghe_'+slug(ten),rawId:ten,ten,nhom:'Nghề nghiệp / kiểu người',k:String(mota||''),lenh:'VAI: Tên = '+ten})),
+  dovat:Object.entries(typeof VAT!=='undefined'?VAT:{}).filter(([,v])=>v&&!v.tu&&v.ten).map(([id,v])=>({id:slug(id),rawId:id,ten:v.ten,nhom:v.cam==='dat'?'Đồ đặt trong cảnh':'Đồ cầm tay',k:(v.goi||[]).join(', '),lenh:v.cam==='dat'?'ĐẶT: '+v.ten:'cầm '+v.ten})),
+  cuchi:Object.keys(typeof CUCHI!=='undefined'?CUCHI:{}).map(id=>({id:'cc_'+slug(id),rawId:id,ten:id,nhom:id==='nói'||id==='đi vào'?'Tự động':'Cử chỉ diễn xuất',k:(typeof CU_KHAC!=='undefined'&&CU_KHAC[id]?CU_KHAC[id].join(', '):''),lenh:'[Tên: '+id+']'})),
+  netmat:(typeof NET!=='undefined'?NET:[]).map(([ma,ds])=>({id:'nm_'+slug(ma),rawId:ma,ten:ds[0]||ma,nhom:'Nét mặt',k:ds.join(', '),lenh:ds[0]||ma}))
+});
+const cache=new Map();
+const send=(m)=>parent.postMessage(m,location.origin);
+addEventListener('message',(e)=>{
+  if(e.source!==parent||e.origin!==location.origin||!e.data)return;
+  if(e.data.t==='init'){send({t:'am_cat',data:getCatalog()});return;}
+  if(e.data.t==='thumb'){
+    const{key,kind,id}=e.data;
+    if(cache.has(key)){send({t:'am_thumb',key,url:cache.get(key)});return;}
+    try{
+      let url='';
+      if(kind==='vai'&&typeof anhVai==='function'){url=anhVai(id,240,320).toDataURL('image/jpeg',.82);}
+      else if(kind==='do'&&typeof anhVat==='function'){url=anhVat(id,220).toDataURL('image/png');}
+      else if(kind==='canh'&&typeof xemCanh==='function'){xemCanh(id,undefined,1,0);const n=document.createElement('canvas');n.width=240;n.height=360;n.getContext('2d').drawImage(C,0,0,240,360);url=n.toDataURL('image/jpeg',.82);}
+      if(url)cache.set(key,url);
+      send({t:'am_thumb',key,url});
+    }catch{send({t:'am_thumb',key,url:''});}
+  }
+});
+send({t:'am_ready'});
+})();</script></body></html>`);
+});
+
+app.get('/thu-vien/xem-kt', (_req, res) => {
+  res.setHeader('content-type', 'text/html; charset=utf-8');
+  res.setHeader('cache-control', 'no-store');
+  res.send(`<!doctype html><html lang="vi"><meta charset="utf-8"><body style="margin:0;background:#fff">
+<canvas id="c" width="1080" height="1920" hidden></canvas>
+<script src="/am/hinh_chung.js"></script><script src="/am/may_ve.js"></script><script src="/kt/nhan_vat.js"></script><script src="/kt/kho.js"></script><script src="/kt/do_vat.js"></script><script src="/kt/ghep.js"></script><script src="/kt/may.js?v=2"></script>
+<script>(()=>{
+const slug=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,55)||'muc';
+const getCatalog=()=>({
+  nv:(typeof KHO!=='undefined'?KHO:[]).flatMap(([nhom,L])=>L.map(([ma,ten,,e])=>({id:slug(ma),rawId:ma,ten,nhom,k:'',giong:(typeof GIONG!=='undefined'&&GIONG[ma])||'',e:e||'n',lenh:'VAI: '+ten+' = '+ten}))),
+  canh:Object.entries(typeof NOI!=='undefined'?NOI:{}).map(([ma,ds])=>({id:ma.replace('/','__'),rawId:ma,ten:ds[0]||ma,nhom:ma.startsWith('cu/')?'Dùng chung (Người que)':'Kịch tính gốc',k:ds.join(', '),am:(typeof TIENG!=='undefined'&&TIENG[ma])||'phong',src:typeof DUONG==='function'?DUONG(ma):'',lenh:'CẢNH: '+(ds[0]||ma)})),
+  dovat:(typeof TEN_DO!=='undefined'?TEN_DO:[]).map(ten=>({id:'do_'+slug(ten),rawId:ten,ten,nhom:'Đồ vật',k:(typeof DO_KHAC!=='undefined'&&DO_KHAC[ten]?DO_KHAC[ten].join(', '):''),lenh:'HÌNH: '+ten})),
+  cuchi:Object.keys(typeof CU!=='undefined'?CU:{}).map(id=>({id:'cc_'+slug(id),rawId:id,ten:id,nhom:'Cử chỉ',k:'',lenh:'('+id+')'})),
+  netmat:(typeof MAT!=='undefined'?MAT:[]).map(([ma,ds])=>({id:'nm_'+slug(ma),rawId:ma,ten:ds[0]||ma,nhom:'Nét mặt',k:ds.join(', '),lenh:ds[0]||ma}))
+});
+const cv=document.createElement('canvas');cv.width=220;cv.height=220;const g=cv.getContext('2d');
+const cache=new Map();
+const send=(m)=>parent.postMessage(m,location.origin);
+addEventListener('message',(e)=>{
+  if(e.source!==parent||e.origin!==location.origin||!e.data)return;
+  if(e.data.t==='init'){send({t:'kt_cat',data:getCatalog()});return;}
+  if(e.data.t==='thumb'){
+    const{key,kind,id,e:ex}=e.data;
+    if(cache.has(key)){send({t:'kt_thumb',key,url:cache.get(key)});return;}
+    try{
+      let url='';
+      g.clearRect(0,0,220,220);
+      if(kind==='nv'&&typeof AI!=='undefined'&&AI[id]&&typeof nguoi==='function'){
+        const z=.7/(AI[id].be||AI[id].to||1);
+        nguoi(g,id,{x:110,y:118+326*.7,s:z*.86,e:ex||AI[id].e||'n',t:1,bay:1});
+        url=cv.toDataURL('image/png');
+      }else if(kind==='do'&&typeof DO!=='undefined'&&DO[id]){
+        g.save();g.translate(110,112);g.scale(.4,.4);DO[id](g,'',1);g.restore();
+        url=cv.toDataURL('image/png');
+      }
+      if(url)cache.set(key,url);
+      send({t:'kt_thumb',key,url});
+    }catch{send({t:'kt_thumb',key,url:''});}
+  }
+});
+send({t:'kt_ready'});
+})();</script></body></html>`);
 });
 
 app.get('/api/giong', async (_req, res) => {
