@@ -40,10 +40,54 @@ const [PAGE, KC_PAGE, PH_PAGE, KT_PAGE, AM_PAGE, SUA_CANH, CHUNG] = await Promis
   readUtf8('web/src/chung.html'),
 ]);
 
+const CHUNG_HEAD = (CHUNG.match(/<style>[\s\S]*?<\/style>/) || [''])[0];
+const CHUNG_NAV = (CHUNG.match(/<nav\b[\s\S]*?<\/nav>/) || [''])[0];
+const CHUNG_JS = (CHUNG.match(/<script>[\s\S]*?<\/script>/) || [''])[0];
+const injectChungTop = (html) => {
+  if (/<\/head>/i.test(html) && /<body[^>]*>/i.test(html)) {
+    return html
+      .replace(/<\/head>/i, () => CHUNG_HEAD + '</head>')
+      .replace(/<body[^>]*>/i, (m) => m + CHUNG_NAV + CHUNG_JS);
+  }
+  return html.replace(/<\/style>/i, () => '</style>' + CHUNG_HEAD + CHUNG_NAV + CHUNG_JS);
+};
 const injectChrome = (html) =>
-  html.replace(/(<\/body>\s*)?<\/html>\s*$/, () => CHUNG + SUA_CANH + '</body></html>');
-const injectChungOnly = (html) =>
-  html.replace('</body>', () => CHUNG + '</body>');
+  injectChungTop(html).replace(/(<\/body>\s*)?<\/html>\s*$/, () => SUA_CANH + '</body></html>');
+const injectChungOnly = (html) => injectChungTop(html);
+
+const AM_SCRIPT_FILES = [
+  'nguoi3d', 'mat', 'canh', 'phong', 'phongtro', 'nha', 'dien', 'vai', 'quanmi',
+  'do_vat', 'kho', 'canh_duhoc', 'canh_cotich', 'canh_cu', 'canh_them', 'cam_tay',
+  'khuon', 'cam_tay2', 'canh_khuon', 'hinh_do', 'dien_vien', 'may', 'ghep_vai', 've_them',
+];
+const KT_SCRIPT_FILES = [
+  'anime/hinh_chung.js', 'anime/may_ve.js', 'tong_tai/nhan_vat.js',
+  'tong_tai/kho.js', 'tong_tai/do_vat.js', 'tong_tai/ghep.js', 'tong_tai/may.js',
+];
+const AM_SCRIPT_RE = /<script src=\/am\/nguoi3d\.js><\/script>[\s\S]*?<script src=\/am\/ve_them\.js><\/script>/;
+const KT_SCRIPT_RE = /<script src=\/am\/hinh_chung\.js><\/script>[\s\S]*?<script src="\/kt\/may\.js\?v=2"><\/script>/;
+const AM_HTML = AM_PAGE.replace(AM_SCRIPT_RE, '<script src="/am/all.js?v=1"></script>');
+const KT_HTML = KT_PAGE.replace(KT_SCRIPT_RE, '<script src="/kt/all.js?v=1"></script>');
+const bundleMemo = new Map();
+async function sendLocalBundle(res, key, relPaths) {
+  const now = Date.now();
+  const hit = bundleMemo.get(key);
+  if (hit && now - hit.at < 10_000) {
+    res.setHeader('content-type', 'text/javascript; charset=utf-8');
+    res.setHeader('cache-control', 'private, max-age=3600, stale-while-revalidate=86400');
+    return res.send(hit.body);
+  }
+  try {
+    const parts = await Promise.all(relPaths.map(async (rel) => `/* ${rel} */\n` + (await readUtf8(rel)) + '\n;'));
+    const body = parts.join('\n');
+    bundleMemo.set(key, { at: now, body });
+    res.setHeader('content-type', 'text/javascript; charset=utf-8');
+    res.setHeader('cache-control', 'private, max-age=3600, stale-while-revalidate=86400');
+    return res.send(body);
+  } catch {
+    return res.status(404).send('Không có');
+  }
+}
 
 // ---------- In-memory overlays (ephemeral container fallback) ----------
 const mem = {
@@ -552,9 +596,9 @@ app.get(['/thu-vien', '/thu-vien/'], async (_req, res) => {
   res.send(injectChungOnly(tvHtml));
 });
 app.get(['/phim-hay', '/phim-hay/'], htmlHandler(PH_PAGE));
-app.get(['/anime', '/anime/'], htmlHandler(AM_PAGE));
-app.get(['/kich-tinh', '/kich-tinh/'], htmlHandler(KT_PAGE));
-app.get(['/ke-chuyen/mot-nguoi', '/ke-chuyen/mot-nguoi/'], htmlHandler(KT_PAGE.replace('<style>', '<script>window.DH=1</script><style>')));
+app.get(['/anime', '/anime/'], htmlHandler(AM_HTML));
+app.get(['/kich-tinh', '/kich-tinh/'], htmlHandler(KT_HTML));
+app.get(['/ke-chuyen/mot-nguoi', '/ke-chuyen/mot-nguoi/'], htmlHandler(KT_HTML.replace('<style>', '<script>window.DH=1</script><style>')));
 app.get(['/ke-chuyen', '/ke-chuyen/'], htmlHandler(KC_PAGE));
 
 // PWA icons & manifest
@@ -782,9 +826,12 @@ app.post('/api/ph/xoa-nv', (req, res) => {
 });
 
 // ---------- PHIM ANIME ----------
+app.get('/am/all.js', (_req, res) =>
+  sendLocalBundle(res, 'am', AM_SCRIPT_FILES.map((n) => `anime/${n}.js`))
+);
 app.get('/am/:name.js', (req, res) => {
   if (!/^[a-z0-9_]+$/.test(req.params.name)) return res.status(404).send('Không có');
-  return sendLocalFile(res, `anime/${req.params.name}.js`, 'text/javascript; charset=utf-8', 'private, max-age=300');
+  return sendLocalFile(res, `anime/${req.params.name}.js`, 'text/javascript; charset=utf-8', 'private, max-age=3600, stale-while-revalidate=86400');
 });
 app.get('/am/mau/:name.txt', (req, res) => {
   if (!/^[a-z_]+$/.test(req.params.name)) return res.status(404).send('Không có');
@@ -864,9 +911,10 @@ app.post('/api/am/xoa', async (req, res) => {
 });
 
 // ---------- PHIM KỊCH TÍNH ----------
+app.get('/kt/all.js', (_req, res) => sendLocalBundle(res, 'kt', KT_SCRIPT_FILES));
 app.get('/kt/:name.js', (req, res) => {
   if (!['nhan_vat', 'kho', 'do_vat', 'ghep', 'may'].includes(req.params.name)) return res.status(404).send('Không có');
-  return sendLocalFile(res, `tong_tai/${req.params.name}.js`, 'text/javascript; charset=utf-8', 'private, max-age=60');
+  return sendLocalFile(res, `tong_tai/${req.params.name}.js`, 'text/javascript; charset=utf-8', 'private, max-age=3600, stale-while-revalidate=86400');
 });
 app.get('/kt/mau.txt', (_req, res) => sendLocalFile(res, 'tong_tai/phim/trong_sinh_thu.txt', 'text/plain; charset=utf-8', 'private, max-age=60'));
 app.get('/kt/mau_ke.txt', (_req, res) => sendLocalFile(res, 'tong_tai/phim/hon_le_mot_nguoi_ke.txt', 'text/plain; charset=utf-8', 'private, max-age=60'));
@@ -1365,34 +1413,117 @@ app.get('/thu-vien/xem-am', (_req, res) => {
   res.setHeader('content-type', 'text/html; charset=utf-8');
   res.setHeader('cache-control', 'no-store');
   res.send(`<!doctype html><html lang="vi"><meta charset="utf-8"><body style="margin:0;background:#fff">
-<script src="/am/nguoi3d.js"></script><script src="/am/mat.js"></script><script src="/am/canh.js"></script><script src="/am/phong.js"></script><script src="/am/phongtro.js"></script><script src="/am/nha.js"></script><script src="/am/dien.js"></script><script src="/am/vai.js"></script><script src="/am/quanmi.js"></script><script src="/am/do_vat.js"></script><script src="/am/kho.js"></script><script src="/am/canh_duhoc.js"></script><script src="/am/canh_cotich.js"></script><script src="/am/canh_cu.js"></script><script src="/am/canh_them.js"></script><script src="/am/cam_tay.js"></script><script src="/am/khuon.js"></script><script src="/am/cam_tay2.js"></script><script src="/am/canh_khuon.js"></script><script src="/am/hinh_do.js"></script><script src="/am/dien_vien.js"></script><script src="/am/may.js"></script><script src="/am/ghep_vai.js"></script><script src="/am/ve_them.js"></script>
+<script src="/am/all.js?v=1"></script>
 <script>(()=>{
 const COT=/^(trai_ngheo|co_tam|co_cam|di_ghe|but|vua|hoang_hau|hoang_tu|cong_chua|linh|phu_ong|me_ngheo|yeu_quai)$/;
-const slug=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,55)||'muc';
+const slug=s=>String(s||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,55)||'muc';
+const hex=c=>(typeof c==='string'&&/^#[0-9a-f]{3,6}$/i.test(c))?c:'';
 const getCatalog=()=>({
-  canh:Object.entries(KHO||{}).filter(([,v])=>v&&!v.tu&&v.ten).map(([id,v])=>({id:slug(id),rawId:id,ten:v.ten,nhom:v.kenh==='cotich'?'Cảnh cổ tích':'Cảnh du học',k:v.b||'',am:v.b||'',lenh:'CẢNH: '+v.ten})),
-  vai:Object.entries(VAI||{}).filter(([,v])=>v&&v.ten&&!v.tu).map(([id,v])=>({id:slug(v.id||id),rawId:v.id||id,ten:v.ten,nhom:COT.test(v.id||id)?'Cổ tích':'Hiện đại / Du học',k:'',lenh:'VAI: '+v.ten+' = '+v.ten})),
+  canh:Object.entries(typeof KHO!=='undefined'&&KHO||{}).filter(([,v])=>v&&!v.tu&&v.ten).map(([id,v])=>({id:slug(id),rawId:id,ten:v.ten,nhom:v.kenh==='cotich'?'Cảnh cổ tích':'Cảnh du học',k:(Array.isArray(v.buoi)?v.buoi.join(', '):(v.b||'')),am:(Array.isArray(v.buoi)?v.buoi[0]:(v.b||''))||'',buoi:Array.isArray(v.buoi)?v.buoi[0]:(v.b||'sang'),lenh:'CẢNH: '+v.ten})),
+  vai:Object.entries(typeof VAI!=='undefined'&&VAI||{}).filter(([,v])=>v&&v.ten&&!v.tu).map(([id,v])=>({id:slug(v.id||id),rawId:v.id||id,ten:v.ten,nhom:COT.test(v.id||id)?'Cổ tích':'Hiện đại / Du học',k:'',lenh:'VAI: '+v.ten+' = '+v.ten,sw:{da:hex(v.da&&v.da[0])||'#f3c39e',ao:hex(v.ao&&v.ao[0])||'#e8e4dc',quan:hex(v.quan&&v.quan[0])||'#3c5385',toc:hex(v.toc_&&v.toc_[0])||'#2a2228',tap:v.tapde?hex(v.tap&&v.tap[0])||'#b84336':'',nu:!!v.nu,non:!!v.non,vay:!!v.vay,kinh:!!(v.mat&&v.mat.kinh)}})),
   nghe:Object.entries(typeof NGHE!=='undefined'?NGHE:{}).map(([ten,mota])=>({id:'nghe_'+slug(ten),rawId:ten,ten,nhom:'Nghề nghiệp / kiểu người',k:String(mota||''),lenh:'VAI: Tên = '+ten})),
-  dovat:Object.entries(typeof VAT!=='undefined'?VAT:{}).filter(([,v])=>v&&!v.tu&&v.ten).map(([id,v])=>({id:slug(id),rawId:id,ten:v.ten,nhom:v.cam==='dat'?'Đồ đặt trong cảnh':'Đồ cầm tay',k:(v.goi||[]).join(', '),lenh:v.cam==='dat'?'ĐẶT: '+v.ten:'cầm '+v.ten})),
+  dovat:Object.entries(typeof VAT!=='undefined'?VAT:{}).filter(([,v])=>v&&!v.tu&&v.ten).map(([id,v])=>({id:slug(id),rawId:id,ten:v.ten,nhom:v.cam==='dat'?'Đồ đặt trong cảnh':'Đồ cầm tay',cam:v.cam||'',k:(v.goi||[]).join(', '),lenh:v.cam==='dat'?'ĐẶT: '+v.ten:'cầm '+v.ten})),
   cuchi:Object.keys(typeof CUCHI!=='undefined'?CUCHI:{}).map(id=>({id:'cc_'+slug(id),rawId:id,ten:id,nhom:id==='nói'||id==='đi vào'?'Tự động':'Cử chỉ diễn xuất',k:(typeof CU_KHAC!=='undefined'&&CU_KHAC[id]?CU_KHAC[id].join(', '):''),lenh:'[Tên: '+id+']'})),
   netmat:(typeof NET!=='undefined'?NET:[]).map(([ma,ds])=>({id:'nm_'+slug(ma),rawId:ma,ten:ds[0]||ma,nhom:'Nét mặt',k:ds.join(', '),lenh:ds[0]||ma}))
 });
+let glLost=false,NThumb=null;
+const ensureThumbN=()=>{
+  if(!NThumb){
+    try{L_=L_||{};L_.hoa=L_.hoa||(R=>[...Array(34)].map(()=>[R(),R(),R(),R()]))(sr(77));}catch{}
+    NThumb=new Nguoi3D(270,480);
+    NThumb.c.addEventListener('webglcontextlost',(ev)=>{ev.preventDefault();glLost=true;},false);
+    NThumb.c.addEventListener('webglcontextrestored',()=>{glLost=false;},false);
+  }
+  if(glLost||!NThumb.g||NThumb.g.isContextLost())throw new Error('WebGL busy');
+  return NThumb;
+};
+const ensureKN=()=>{
+  if(typeof KN==='undefined'||!KN){
+    try{L_=L_||{};L_.hoa=L_.hoa||(R=>[...Array(34)].map(()=>[R(),R(),R(),R()]))(sr(77));}catch{}
+    const N=new Nguoi3D(W,H);
+    N.c.addEventListener('webglcontextlost',(ev)=>{ev.preventDefault();glLost=true;},false);
+    N.c.addEventListener('webglcontextrestored',()=>{glLost=false;},false);
+    KN={N,ao:{nam:aoNguoi(0),nam_balo:aoNguoi(1),nam_lam:aoNguoi(0),me:aoVai('me'),chu_quan:aoVai('chu')}};
+  }
+  if(glLost||!KN.N||!KN.N.g||KN.N.g.isContextLost())throw new Error('WebGL busy');
+  return KN;
+};
+const outVai=document.createElement('canvas');outVai.width=240;outVai.height=320;const gVai=outVai.getContext('2d');
+const outCanh=document.createElement('canvas');outCanh.width=240;outCanh.height=360;const gCanh=outCanh.getContext('2d');
+const drawVai=(id)=>{
+  const k=typeof VAI!=='undefined'&&VAI[id];if(!k)return '';
+  const N=ensureThumbN();const tw=270,th=480,sc=tw/W;
+  gVai.setTransform(1,0,0,1,0,0);gVai.globalAlpha=1;gVai.filter='none';
+  const G=gVai.createLinearGradient(0,0,0,320);G.addColorStop(0,'#bfe0f4');G.addColorStop(1,'#f6e8cc');
+  gVai.fillStyle=G;gVai.fillRect(0,0,240,320);
+  const n=NGUOI_THU(id,0,2.2,-.15);
+  n.d=dien(b=>({...dung(b,1),x:0,y:0,z:2.2,yaw:Math.PI-.18,dau:[.02,0,.03],ikT:[-.24,.02,.12,-.9,-.4,-.1],ikP:[.24,.02,.12,.9,-.4,-.1],sc:k.sc||1}),1);
+  const cam={x:0,y:1.0,z:-1.2,f:1950*sc,hor:1010*sc};
+  N.anh(N.tS,aoCua(id));
+  const B=BUOI.nhaSang;
+  const img=N.ve(cam,n.d,matVai(id,'cuoi',{nx:.1}),{vien:1.8,khongBaLo:1,vai:k,L:[-.38,.6,-.62],MS:B.MS,MB:B.MB,RIM:B.RIM,RD:[.75,.5,.45]});
+  const sh=Math.round(tw*320/240),sy=Math.max(0,Math.round((th-sh)*0.4));
+  gVai.drawImage(img,0,sy,tw,sh,0,0,240,320);
+  return outVai.toDataURL('image/jpeg',.82);
+};
+const drawCanh=(id)=>{
+  if(typeof KHO==='undefined'||!KHO[id]||typeof moCanh!=='function'||typeof veCanh!=='function')return '';
+  const {N}=ensureKN();const gl=N.g;
+  const made={tex:[],rb:[],buf:[],fb:[],vao:[],prog:[],sh:[]};
+  const wrap=(m,arr)=>{const orig=gl[m].bind(gl);gl[m]=(...a)=>{const o=orig(...a);if(o)arr.push(o);return o;};return orig;};
+  const origs={
+    createTexture:wrap('createTexture',made.tex),
+    createRenderbuffer:wrap('createRenderbuffer',made.rb),
+    createBuffer:wrap('createBuffer',made.buf),
+    createFramebuffer:wrap('createFramebuffer',made.fb),
+    createVertexArray:wrap('createVertexArray',made.vao),
+    createProgram:wrap('createProgram',made.prog),
+    createShader:wrap('createShader',made.sh),
+  };
+  let S=null;
+  try{
+    S=moCanh(id,undefined);
+  }finally{
+    for(const k in origs)gl[k]=origs[k];
+  }
+  try{
+    const g=G0;g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.filter='none';
+    const cam={x:0,y:1.35,z:-1,f:1330,hor:930,...(S.cam||{})};
+    veCanh(S,g,cam,[],1);
+    if(BUOI[S.b].loc==='dem'||S.toi)phuDem(g);else phu(g);
+    gCanh.clearRect(0,0,240,360);gCanh.drawImage(C,0,0,W,H,0,0,240,360);
+    return outCanh.toDataURL('image/jpeg',.80);
+  }finally{
+    if(S&&S.a){S.a.width=0;S.a.height=0;}
+    if(S&&S.am_){S.am_.width=0;S.am_.height=0;}
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.bindVertexArray(null);
+    made.tex.forEach(x=>gl.deleteTexture(x));
+    made.rb.forEach(x=>gl.deleteRenderbuffer(x));
+    made.buf.forEach(x=>gl.deleteBuffer(x));
+    made.fb.forEach(x=>gl.deleteFramebuffer(x));
+    made.vao.forEach(x=>gl.deleteVertexArray(x));
+    made.prog.forEach(x=>gl.deleteProgram(x));
+    made.sh.forEach(x=>gl.deleteShader(x));
+  }
+};
 const cache=new Map();
+const saveCache=(k,v)=>{if(cache.size>=160)cache.delete(cache.keys().next().value);cache.set(k,v);};
 const send=(m)=>parent.postMessage(m,location.origin);
 addEventListener('message',(e)=>{
   if(e.source!==parent||e.origin!==location.origin||!e.data)return;
   if(e.data.t==='init'){send({t:'am_cat',data:getCatalog()});return;}
   if(e.data.t==='thumb'){
-    const{key,kind,id}=e.data;
-    if(cache.has(key)){send({t:'am_thumb',key,url:cache.get(key)});return;}
+    const{key,kind,id,reqId}=e.data;
+    if(cache.has(key)){send({t:'am_thumb',key,reqId,url:cache.get(key)});return;}
     try{
       let url='';
-      if(kind==='vai'&&typeof anhVai==='function'){url=anhVai(id,240,320).toDataURL('image/jpeg',.82);}
-      else if(kind==='do'&&typeof anhVat==='function'){url=anhVat(id,220).toDataURL('image/png');}
-      else if(kind==='canh'&&typeof xemCanh==='function'){xemCanh(id,undefined,1,0);const n=document.createElement('canvas');n.width=240;n.height=360;n.getContext('2d').drawImage(C,0,0,240,360);url=n.toDataURL('image/jpeg',.82);}
-      if(url)cache.set(key,url);
-      send({t:'am_thumb',key,url});
-    }catch{send({t:'am_thumb',key,url:''});}
+      if(kind==='vai')url=drawVai(id);
+      else if(kind==='do'&&typeof anhVat==='function'){ensureKN();const cv=anhVat(id,220);url=cv.toDataURL('image/png');cv.width=0;cv.height=0;}
+      else if(kind==='canh')url=drawCanh(id);
+      if(url)saveCache(key,url);
+      send({t:'am_thumb',key,reqId,url});
+    }catch(er){send({t:'am_thumb',key,reqId,url:'',err:glLost?'GPU đang bận':'Không vẽ được'});}
   }
 });
 send({t:'am_ready'});
@@ -1404,9 +1535,9 @@ app.get('/thu-vien/xem-kt', (_req, res) => {
   res.setHeader('cache-control', 'no-store');
   res.send(`<!doctype html><html lang="vi"><meta charset="utf-8"><body style="margin:0;background:#fff">
 <canvas id="c" width="1080" height="1920" hidden></canvas>
-<script src="/am/hinh_chung.js"></script><script src="/am/may_ve.js"></script><script src="/kt/nhan_vat.js"></script><script src="/kt/kho.js"></script><script src="/kt/do_vat.js"></script><script src="/kt/ghep.js"></script><script src="/kt/may.js?v=2"></script>
+<script src="/kt/all.js?v=1"></script>
 <script>(()=>{
-const slug=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,55)||'muc';
+const slug=s=>String(s||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,55)||'muc';
 const getCatalog=()=>({
   nv:(typeof KHO!=='undefined'?KHO:[]).flatMap(([nhom,L])=>L.map(([ma,ten,,e])=>({id:slug(ma),rawId:ma,ten,nhom,k:'',giong:(typeof GIONG!=='undefined'&&GIONG[ma])||'',e:e||'n',lenh:'VAI: '+ten+' = '+ten}))),
   canh:Object.entries(typeof NOI!=='undefined'?NOI:{}).map(([ma,ds])=>({id:ma.replace('/','__'),rawId:ma,ten:ds[0]||ma,nhom:ma.startsWith('cu/')?'Dùng chung (Người que)':'Kịch tính gốc',k:ds.join(', '),am:(typeof TIENG!=='undefined'&&TIENG[ma])||'phong',src:typeof DUONG==='function'?DUONG(ma):'',lenh:'CẢNH: '+(ds[0]||ma)})),
@@ -1416,27 +1547,28 @@ const getCatalog=()=>({
 });
 const cv=document.createElement('canvas');cv.width=220;cv.height=220;const g=cv.getContext('2d');
 const cache=new Map();
+const saveCache=(k,v)=>{if(cache.size>=160)cache.delete(cache.keys().next().value);cache.set(k,v);};
 const send=(m)=>parent.postMessage(m,location.origin);
 addEventListener('message',(e)=>{
   if(e.source!==parent||e.origin!==location.origin||!e.data)return;
   if(e.data.t==='init'){send({t:'kt_cat',data:getCatalog()});return;}
   if(e.data.t==='thumb'){
-    const{key,kind,id,e:ex}=e.data;
-    if(cache.has(key)){send({t:'kt_thumb',key,url:cache.get(key)});return;}
+    const{key,kind,id,e:ex,reqId}=e.data;
+    if(cache.has(key)){send({t:'kt_thumb',key,reqId,url:cache.get(key)});return;}
     try{
       let url='';
-      g.clearRect(0,0,220,220);
+      g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.clearRect(0,0,220,220);
       if(kind==='nv'&&typeof AI!=='undefined'&&AI[id]&&typeof nguoi==='function'){
         const z=.7/(AI[id].be||AI[id].to||1);
-        nguoi(g,id,{x:110,y:118+326*.7,s:z*.86,e:ex||AI[id].e||'n',t:1,bay:1});
+        g.save();nguoi(g,id,{x:110,y:118+326*.7,s:z*.86,e:ex||AI[id].e||'n',t:1,bay:1});g.restore();
         url=cv.toDataURL('image/png');
       }else if(kind==='do'&&typeof DO!=='undefined'&&DO[id]){
         g.save();g.translate(110,112);g.scale(.4,.4);DO[id](g,'',1);g.restore();
         url=cv.toDataURL('image/png');
       }
-      if(url)cache.set(key,url);
-      send({t:'kt_thumb',key,url});
-    }catch{send({t:'kt_thumb',key,url:''});}
+      if(url)saveCache(key,url);
+      send({t:'kt_thumb',key,reqId,url});
+    }catch(er){send({t:'kt_thumb',key,reqId,url:'',err:'Không vẽ được'});}
   }
 });
 send({t:'kt_ready'});

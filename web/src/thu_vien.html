@@ -231,6 +231,21 @@ a:hover{text-decoration:underline}
 .thumb-text .mono{font-size:11.5px;color:var(--accent);font-weight:600;word-break:break-word}
 .thumb-text .sample{font-size:11.5px;color:var(--muted);line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .thumb-loading{font-size:11px;color:var(--soft);font-family:var(--mono)}
+.am-char-card{width:100%;height:100%;display:flex;align-items:flex-end;justify-content:center;background:linear-gradient(180deg,#d8e9f5 0%,#f5ead5 100%);overflow:hidden}
+.am-char-card svg{width:78%;height:88%;display:block}
+.am-scene-card{width:100%;height:100%;display:flex;flex-direction:column;justify-content:space-between;padding:12px;color:#fff;position:relative}
+.am-scene-card.b-sang{background:linear-gradient(180deg,#4a90d9 0%,#a9d4f5 62%,#d7c8a5 100%);color:#17130f}
+.am-scene-card.b-chieu{background:linear-gradient(180deg,#d86c52 0%,#f2b27b 62%,#8c6f59 100%);color:#fff}
+.am-scene-card.b-dem{background:linear-gradient(180deg,#121a45 0%,#2b3678 65%,#1a1d36 100%);color:#f4f2ec}
+.am-scene-card.b-nha{background:linear-gradient(180deg,#4c382c 0%,#8c6747 65%,#5a3f2d 100%);color:#fff7ec}
+.am-scene-card.b-nhaSang{background:linear-gradient(180deg,#e9e3d5 0%,#f6f1e6 65%,#d8ccb8 100%);color:#2a241f}
+.am-scene-card .sc-tag{font:600 10.5px/1 var(--mono);opacity:.86;text-transform:uppercase;letter-spacing:.04em}
+.am-scene-card .sc-name{font-size:13px;font-weight:700;line-height:1.25}
+.am-prop-card{width:100%;height:100%;display:flex;flex-direction:column;justify-content:space-between;padding:12px;background:linear-gradient(160deg,#fbfaf7,#f1ede5)}
+.am-prop-card .pr-tag{font:600 10.5px/1 var(--mono);color:var(--accent);text-transform:uppercase}
+.am-prop-card .pr-name{font-size:13px;font-weight:700;color:var(--ink)}
+.am-prop-card .pr-kw{font-size:11px;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.am-mini-sw{width:100%;height:100%;display:flex;align-items:center;justify-content:center;font:700 10px var(--mono)}
 .card-body{padding:9px 11px 10px;display:flex;flex-direction:column;gap:3px;min-width:0}
 .card-title{font-size:13px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card-meta{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -400,6 +415,7 @@ tbody td{padding:7px 12px;vertical-align:middle}
   .toast{bottom:calc(78px + env(safe-area-inset-bottom))}
   .btn-label-sm{display:none}
 }
+.bridge-frame{position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0;pointer-events:none;border:0}
 </style>
 </head>
 <body>
@@ -440,8 +456,8 @@ tbody td{padding:7px 12px;vertical-align:middle}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <!-- Lightweight same-origin canvas bridges for live Anime & Kịch tính catalogs/thumbnails -->
-<iframe id="bridgeAm" src="about:blank" hidden title="Kho Anime"></iframe>
-<iframe id="bridgeKt" src="about:blank" hidden title="Kho Kịch tính"></iframe>
+<iframe id="bridgeAm" class="bridge-frame" src="about:blank" aria-hidden="true" tabindex="-1" title="Kho Anime"></iframe>
+<iframe id="bridgeKt" class="bridge-frame" src="about:blank" aria-hidden="true" tabindex="-1" title="Kho Kịch tính"></iframe>
 
 <script>
 (()=>{
@@ -652,47 +668,184 @@ const state = {
   thumbs: new Map(), // key -> dataUrl
   bridgeReady: { am: false, kt: false },
   bridgeWaiters: { am: [], kt: [] },
+  bridgeErr: { am: '', kt: '' },
+  bridgeLoading: { am: false, kt: false },
 };
 
-// ---------- Bridges for live Anime / Kịch tính catalogs & canvas thumbnails ----------
-const thumbQueue = [];
-let thumbBusy = false;
-const thumbTargets = new Map(); // key -> Set<HTMLImageElement|HTMLElement>
+// Lightweight catalog cache in sessionStorage (text-only, ~20 KB) so Overview counts appear instantly with 0 iframes
+function readCachedCat(kind) {
+  try {
+    const raw = sessionStorage.getItem('tv_cat_v2_' + kind);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    return obj && typeof obj === 'object' ? obj : null;
+  } catch { return null; }
+}
+function saveCachedCat(kind, data) {
+  try {
+    if (data && typeof data === 'object') sessionStorage.setItem('tv_cat_v2_' + kind, JSON.stringify(data));
+  } catch {}
+}
+state.data.am = readCachedCat('am');
+state.data.kt = readCachedCat('kt');
 
-function pumpThumbs() {
-  if (thumbBusy || !thumbQueue.length) return;
-  const job = thumbQueue.shift();
-  const bridge = job.engine === 'am' ? $('bridgeAm') : $('bridgeKt');
-  if (!state.bridgeReady[job.engine] || !bridge.contentWindow) {
-    thumbQueue.push(job);
-    setTimeout(pumpThumbs, 250);
-    return;
-  }
-  thumbBusy = true;
-  bridge.contentWindow.postMessage({ t: 'thumb', ...job }, location.origin);
-  setTimeout(() => {
-    if (thumbBusy) { thumbBusy = false; pumpThumbs(); }
-  }, 5000);
+// ---------- Bridges for live Anime / Kịch tính catalogs & canvas thumbnails ----------
+const thumbQueues = { am: [], kt: [] };
+const thumbInFlight = { am: null, kt: null }; // { reqId, key, timer }
+const thumbTargets = new Map(); // key -> Set<HTMLElement>
+const pumpTimers = { am: 0, kt: 0 };
+let thumbSeq = 0;
+
+function saveThumb(key, url) {
+  if (state.thumbs.size >= 180) state.thumbs.delete(state.thumbs.keys().next().value);
+  state.thumbs.set(key, url);
 }
 
-function requestThumb(engine, kind, id, extra, targetEl) {
-  const key = `${engine}:${kind}:${id}`;
+function hasConnectedTarget(key) {
+  const set = thumbTargets.get(key);
+  if (!set || !set.size) return false;
+  for (const box of set) {
+    if (box && box.isConnected) return true;
+    set.delete(box);
+  }
+  return false;
+}
+
+function pruneThumbQueue(engine) {
+  const queue = thumbQueues[engine];
+  if (!queue) return;
+  for (let i = queue.length - 1; i >= 0; i--) {
+    if (!hasConnectedTarget(queue[i].key)) {
+      thumbTargets.delete(queue[i].key);
+      queue.splice(i, 1);
+    }
+  }
+}
+
+function schedulePump(engine, delayMs) {
+  const engines = engine ? [engine] : ['am', 'kt'];
+  for (const eng of engines) {
+    if (pumpTimers[eng]) continue;
+    const wait = delayMs !== undefined ? delayMs : (eng === 'am' ? 45 : 16);
+    pumpTimers[eng] = setTimeout(() => {
+      pumpTimers[eng] = 0;
+      pumpThumbs(eng);
+    }, wait);
+  }
+}
+
+function finishThumb(engine, key, url, errText = '', reqId = 0) {
+  if (url) saveThumb(key, url);
+  else if (!errText) saveThumb(key, '');
+  const set = thumbTargets.get(key);
+  if (set) {
+    for (const box of set) applyThumb(box, url || '', true, errText);
+    thumbTargets.delete(key);
+  }
+  const cur = thumbInFlight[engine];
+  if (cur && (cur.reqId === reqId || cur.key === key)) {
+    clearTimeout(cur.timer);
+    thumbInFlight[engine] = null;
+  }
+  // Always yield back to browser paint/input between renders so the UI never freezes
+  schedulePump(engine, engine === 'am' ? 50 : 18);
+}
+
+function pumpThumbs(engine) {
+  const engines = engine ? [engine] : ['am', 'kt'];
+  for (const eng of engines) {
+    if (thumbInFlight[eng]) continue;
+    const queue = thumbQueues[eng];
+    if (!queue.length) continue;
+    const bridge = eng === 'am' ? $('bridgeAm') : $('bridgeKt');
+    if (!state.bridgeReady[eng] || !bridge || !bridge.contentWindow) continue;
+    while (queue.length) {
+      const job = queue.shift();
+      if (state.thumbs.has(job.key)) {
+        const cached = state.thumbs.get(job.key);
+        const set = thumbTargets.get(job.key);
+        if (set) {
+          for (const box of set) applyThumb(box, cached, true);
+          thumbTargets.delete(job.key);
+        }
+        continue;
+      }
+      if (!hasConnectedTarget(job.key)) {
+        thumbTargets.delete(job.key);
+        continue;
+      }
+      const reqId = ++thumbSeq;
+      const ms = eng === 'am' ? 9000 : 4500;
+      const timer = setTimeout(() => {
+        if (thumbInFlight[eng] && thumbInFlight[eng].reqId === reqId) {
+          finishThumb(eng, job.key, '', 'Hết thời gian vẽ', reqId);
+        }
+      }, ms);
+      thumbInFlight[eng] = { reqId, key: job.key, timer };
+      try {
+        bridge.contentWindow.postMessage({ t: 'thumb', reqId, ...job }, location.origin);
+      } catch {
+        finishThumb(eng, job.key, '', 'Không vẽ được', reqId);
+      }
+      break;
+    }
+  }
+}
+
+function requestThumb(engine, kind, id, extra, targetEl, priority = false) {
+  const key = `${engine}:${kind}:${id}:${extra || ''}`;
   if (state.thumbs.has(key)) {
-    applyThumb(targetEl, state.thumbs.get(key));
+    applyThumb(targetEl, state.thumbs.get(key), false);
     return;
   }
+  const job = { engine, kind, id, e: extra || '', key };
+  const queue = thumbQueues[engine];
   if (!thumbTargets.has(key)) {
     thumbTargets.set(key, new Set());
-    thumbQueue.push({ engine, kind, id, e: extra || '', key });
+    if (priority) queue.unshift(job);
+    else queue.push(job);
+  } else if (priority) {
+    const idx = queue.findIndex((j) => j.key === key);
+    if (idx > 0) queue.unshift(queue.splice(idx, 1)[0]);
   }
   thumbTargets.get(key).add(targetEl);
-  pumpThumbs();
+  if (!state.bridgeReady[engine]) loadBridge(engine);
+  schedulePump(engine, priority ? 10 : undefined);
 }
 
-function applyThumb(box, url) {
-  if (!box || !box.isConnected) return;
+// Observe visible cards so we never queue 60 offscreen WebGL2 renders at once
+const thumbObserver = typeof IntersectionObserver !== 'undefined'
+  ? new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const box = entry.target;
+        thumbObserver.unobserve(box);
+        const info = box._thumbReq;
+        if (!info || !box.isConnected) continue;
+        delete box._thumbReq;
+        requestThumb(info.engine, info.kind, info.id, info.extra, box, false);
+      }
+    }, { rootMargin: '160px' })
+  : null;
+
+function observeThumb(box, info) {
+  const key = `${info.engine}:${info.kind}:${info.id}:${info.extra || ''}`;
+  if (state.thumbs.has(key)) {
+    applyThumb(box, state.thumbs.get(key), false);
+    return;
+  }
+  if (!thumbObserver) {
+    requestThumb(info.engine, info.kind, info.id, info.extra, box, false);
+    return;
+  }
+  box._thumbReq = info;
+  thumbObserver.observe(box);
+}
+
+function applyThumb(box, url, requireConnected = false, errText = '') {
+  if (!box || (requireConnected && !box.isConnected)) return;
   if (!url) {
-    box.replaceChildren(el('span', { class: 'thumb-loading', text: 'Không ảnh' }));
+    box.replaceChildren(el('span', { class: 'thumb-loading', text: errText || 'Không ảnh' }));
     return;
   }
   const img = el('img', { alt: '', class: box.dataset.contain === '1' ? 'contain' : '' });
@@ -701,116 +854,93 @@ function applyThumb(box, url) {
 }
 
 addEventListener('message', (e) => {
-  const fromAm = e.source === $('bridgeAm').contentWindow;
-  const fromKt = e.source === $('bridgeKt').contentWindow;
+  const amFr = $('bridgeAm');
+  const ktFr = $('bridgeKt');
+  const fromAm = amFr && amFr.contentWindow && e.source === amFr.contentWindow;
+  const fromKt = ktFr && ktFr.contentWindow && e.source === ktFr.contentWindow;
   if ((!fromAm && !fromKt) || e.origin !== location.origin || !e.data) return;
   const msg = e.data;
   if (fromAm && msg.t === 'am_ready') {
+    clearTimeout(bridgeTimers.am);
     state.bridgeReady.am = true;
-    $('bridgeAm').contentWindow.postMessage({ t: 'init' }, location.origin);
-    pumpThumbs();
+    state.bridgeLoading.am = false;
+    state.bridgeErr.am = '';
+    amFr.contentWindow.postMessage({ t: 'init' }, location.origin);
+    schedulePump('am', 20);
   } else if (fromAm && msg.t === 'am_cat') {
     state.data.am = msg.data;
+    saveCachedCat('am', msg.data);
     state.bridgeWaiters.am.splice(0).forEach((fn) => fn());
     renderChrome();
     if (state.domain === 'overview' || AM_BRIDGE_SECTIONS.has(activeSection())) renderMain();
-  } else if (msg.t === 'am_thumb' || msg.t === 'kt_thumb') {
-    state.thumbs.set(msg.key, msg.url || '');
-    const set = thumbTargets.get(msg.key);
-    if (set) {
-      for (const box of set) applyThumb(box, msg.url || '');
-      thumbTargets.delete(msg.key);
-    }
-    thumbBusy = false;
-    pumpThumbs();
+  } else if (fromAm && msg.t === 'am_thumb') {
+    finishThumb('am', msg.key, msg.url || '', msg.err || '', msg.reqId || 0);
+  } else if (fromKt && msg.t === 'kt_thumb') {
+    finishThumb('kt', msg.key, msg.url || '', msg.err || '', msg.reqId || 0);
   } else if (fromKt && msg.t === 'kt_ready') {
+    clearTimeout(bridgeTimers.kt);
     state.bridgeReady.kt = true;
-    $('bridgeKt').contentWindow.postMessage({ t: 'init' }, location.origin);
-    pumpThumbs();
+    state.bridgeLoading.kt = false;
+    state.bridgeErr.kt = '';
+    ktFr.contentWindow.postMessage({ t: 'init' }, location.origin);
+    schedulePump('kt', 20);
   } else if (fromKt && msg.t === 'kt_cat') {
     state.data.kt = msg.data;
+    saveCachedCat('kt', msg.data);
     state.bridgeWaiters.kt.splice(0).forEach((fn) => fn());
     renderChrome();
     if (state.domain === 'overview' || KT_BRIDGE_SECTIONS.has(activeSection())) renderMain();
   }
 });
 
-// Fallback reader for older Workers that do not expose /thu-vien/xem-am or /thu-vien/xem-kt
-function fallbackDocKho(pageUrl, kind) {
-  return new Promise((resolve) => {
-    const f = el('iframe', { src: pageUrl, hidden: true });
-    let tries = 0;
-    document.body.append(f);
-    const read = () => {
-      const d = f.contentDocument;
-      const k = d && d.getElementById('khoc');
-      const det = d && d.getElementById('kho');
-      if (det) det.open = true;
-      if (k && k.querySelector('button')) {
-        const groups = {};
-        let nhom = 'Khác';
-        const w = d.createTreeWalker(k, 5);
-        let x;
-        while ((x = w.nextNode())) {
-          if (x.nodeName === 'BUTTON') {
-            const ten = x.textContent.trim();
-            if (ten) (groups[nhom] = groups[nhom] || []).push({ id: slugify(ten) || ('m_' + Math.random().toString(36).slice(2, 6)), ten, nhom, k: '', lenh: ten });
-          } else if (x.nodeType === 3 && !x.parentElement.closest('button') && x.textContent.trim()) {
-            nhom = x.textContent.trim();
-          }
-        }
-        f.remove();
-        const pick = (re) => Object.entries(groups).filter(([g]) => re.test(g)).flatMap(([, L]) => L);
-        if (kind === 'am') {
-          resolve({
-            canh: pick(/CẢNH/i),
-            vai: pick(/NHÂN VẬT/i),
-            nghe: pick(/NGHỀ/i),
-            dovat: pick(/ĐỒ /i),
-            cuchi: pick(/CỬ CHỈ/i),
-            netmat: pick(/NÉT MẶT/i),
-          });
-        } else {
-          resolve({
-            nv: Object.entries(groups).filter(([g]) => !/BỐI CẢNH|ĐỒ VẬT|NÉT MẶT|CỬ CHỈ/i.test(g)).flatMap(([, L]) => L),
-            canh: pick(/BỐI CẢNH/i),
-            dovat: pick(/ĐỒ VẬT/i),
-            cuchi: pick(/CỬ CHỈ/i),
-            netmat: pick(/NÉT MẶT/i),
-          });
-        }
-      } else if (++tries > 35) {
-        f.remove();
-        resolve(null);
-      } else {
-        setTimeout(read, 300);
-      }
-    };
-    f.onload = read;
-  });
+const bridgeTimers = { am: 0, kt: 0 };
+function releaseBridge(kind) {
+  const isAm = kind === 'am';
+  const fr = $(isAm ? 'bridgeAm' : 'bridgeKt');
+  clearTimeout(bridgeTimers[kind]);
+  clearTimeout(pumpTimers[kind]);
+  pumpTimers[kind] = 0;
+  if (thumbInFlight[kind]) {
+    clearTimeout(thumbInFlight[kind].timer);
+    thumbInFlight[kind] = null;
+  }
+  thumbQueues[kind].length = 0;
+  for (const k of thumbTargets.keys()) {
+    if (k.startsWith(kind + ':')) thumbTargets.delete(k);
+  }
+  state.bridgeReady[kind] = false;
+  state.bridgeLoading[kind] = false;
+  if (fr && fr.getAttribute('src') !== 'about:blank') {
+    fr.src = 'about:blank';
+  }
 }
 
-async function startBridges() {
-  const probeAndLoad = async (bridgeId, bridgeUrl, fallbackUrl, kind) => {
-    const fr = $(bridgeId);
-    if (fr.getAttribute('src') !== 'about:blank') return;
-    try {
-      const r = await fetch(bridgeUrl, { method: 'HEAD' });
-      if (r.ok || r.status === 405) {
-        fr.src = bridgeUrl;
-        return;
-      }
-    } catch { /* fall through */ }
-    const data = await fallbackDocKho(fallbackUrl, kind);
-    if (data) {
-      if (kind === 'am') state.data.am = data;
-      else state.data.kt = data;
-      renderChrome();
-      if (state.domain === 'overview' || (kind === 'am' ? AM_BRIDGE_SECTIONS : KT_BRIDGE_SECTIONS).has(activeSection())) renderMain();
-    }
-  };
-  probeAndLoad('bridgeAm', '/thu-vien/xem-am', '/anime', 'am');
-  probeAndLoad('bridgeKt', '/thu-vien/xem-kt', '/kich-tinh', 'kt');
+function loadBridge(kind, force = false) {
+  const isAm = kind === 'am';
+  const fr = $(isAm ? 'bridgeAm' : 'bridgeKt');
+  const bridgeUrl = isAm ? '/thu-vien/xem-am' : '/thu-vien/xem-kt';
+  if (!fr) return;
+  if (!force && (state.bridgeReady[kind] || state.bridgeLoading[kind])) return;
+  if (force) releaseBridge(kind);
+  state.bridgeErr[kind] = '';
+  state.bridgeLoading[kind] = true;
+  fr.src = bridgeUrl;
+  clearTimeout(bridgeTimers[kind]);
+  bridgeTimers[kind] = setTimeout(() => {
+    if (state.bridgeReady[kind]) return;
+    state.bridgeLoading[kind] = false;
+    state.bridgeErr[kind] = 'Chưa nạp được bộ dựng ' + (isAm ? 'Anime' : 'Kịch tính') + '. Bấm Thử lại.';
+    if ((isAm ? AM_BRIDGE_SECTIONS : KT_BRIDGE_SECTIONS).has(activeSection())) renderMain();
+  }, 10000);
+}
+
+function startBridges(target) {
+  if (target === 'am') { loadBridge('am'); return; }
+  if (target === 'kt') { loadBridge('kt'); return; }
+  // Never auto-load heavy WebGL/2D engine iframes on Overview or static tabs.
+  const sec = activeSection();
+  if (AM_BRIDGE_SECTIONS.has(sec)) loadBridge('am');
+  else if (KT_BRIDGE_SECTIONS.has(sec)) loadBridge('kt');
 }
 
 // ---------- Data Loading ----------
@@ -882,7 +1012,7 @@ async function loadAll(forceBridges = false) {
     if (failed.length) {
       toast('Chưa tải được: ' + failed.join(', ') + '. Hãy cập nhật máy chủ (worker.js) lên GitHub/Cloudflare.', true);
     }
-    if (forceBridges || !state.data.am || !state.data.kt) startBridges();
+    if (forceBridges) startBridges();
   } catch (err) {
     if (err.status === 401) {
       state.authed = false;
@@ -1101,6 +1231,12 @@ function navigate(domain, sub = '') {
   state.limit = 60;
   state.confirmDelete = false;
   if (domain === 'overview') { state.selected = null; state.creating = null; }
+  const sec = activeSection();
+  pruneThumbQueue('am');
+  pruneThumbQueue('kt');
+  if (AM_BRIDGE_SECTIONS.has(sec)) loadBridge('am');
+  else releaseBridge('am'); // free WebGL2 GPU memory immediately when leaving Anime
+  if (KT_BRIDGE_SECTIONS.has(sec)) loadBridge('kt');
   renderAll();
 }
 
@@ -1146,7 +1282,19 @@ function renderChrome() {
           class: 'subtab',
           role: 'tab',
           'aria-selected': String(s.id === state.sub),
-          onclick: () => { state.sub = s.id; state.group = ''; state.source = 'all'; state.limit = 60; state.confirmDelete = false; renderAll(); },
+          onclick: () => {
+            state.sub = s.id;
+            state.group = '';
+            state.source = 'all';
+            state.limit = 60;
+            state.confirmDelete = false;
+            pruneThumbQueue('am');
+            pruneThumbQueue('kt');
+            if (AM_BRIDGE_SECTIONS.has(s.section)) loadBridge('am');
+            else releaseBridge('am');
+            if (KT_BRIDGE_SECTIONS.has(s.section)) loadBridge('kt');
+            renderAll();
+          },
         }, s.label, el('span', { class: 'cnt', text: String(getItemsForSection(s.section).length) }))
       )
     );
@@ -1248,14 +1396,14 @@ function renderOverview() {
       foot: `${(state.data.phCatalog && state.data.phCatalog.added.length) || 0} tự thêm`, action: 'Mở danh sách', go: () => navigate('characters', 'ph_nv'),
     },
     {
-      title: 'Anime: cảnh, vai, cử chỉ', count: amReady ? state.data.am.canh.length + state.data.am.vai.length + state.data.am.cuchi.length : '…',
+      title: 'Anime: cảnh, vai, cử chỉ', count: amReady ? state.data.am.canh.length + state.data.am.vai.length + state.data.am.cuchi.length : '—',
       desc: 'Xem ảnh 3D trực tiếp của cảnh, nhân vật, đồ vật cùng toàn bộ cử chỉ và nét mặt.',
-      foot: amReady ? `${state.data.am.cuchi.length} cử chỉ · ${state.data.am.dovat.length} đồ vật` : 'Đang nạp kho…', action: 'Quản lý', go: () => navigate('anime', 'am_canh'),
+      foot: amReady ? `${state.data.am.cuchi.length} cử chỉ · ${state.data.am.dovat.length} đồ vật` : 'Bấm để mở & nạp kho', action: 'Quản lý', go: () => navigate('anime', 'am_canh'),
     },
     {
       title: 'Kịch tính: vai, bối cảnh', count: ktReady ? state.data.kt.nv.length + state.data.ktNen.length : state.data.ktNen.length,
       desc: 'Quản lý tạo hình nhân vật 2D, ảnh bối cảnh phim tổng tài/cổ trang, đồ vật và cử chỉ.',
-      foot: ktReady ? `${state.data.kt.nv.length} nhân vật · ${state.data.kt.cuchi.length} cử chỉ` : 'Đang nạp kho…', action: 'Quản lý', go: () => navigate('kichtinh', 'kt_nv'),
+      foot: ktReady ? `${state.data.kt.nv.length} nhân vật · ${state.data.kt.cuchi.length} cử chỉ` : 'Bấm để mở & nạp kho', action: 'Quản lý', go: () => navigate('kichtinh', 'kt_nv'),
     },
     {
       title: 'Kho hình Vẽ tay', count: (state.data.kho.names || []).length,
@@ -1297,6 +1445,61 @@ function renderSkeleton() {
   );
 }
 
+function safeHex(c, fb) {
+  return typeof c === 'string' && /^#[0-9a-f]{3,6}$/i.test(c) ? c : fb;
+}
+function buildAnimeCharSvg(sw) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const s = document.createElementNS(NS, 'svg');
+  s.setAttribute('viewBox', '0 0 120 150');
+  s.setAttribute('aria-hidden', 'true');
+  const add = (tag, attrs) => {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    s.append(n);
+    return n;
+  };
+  const da = safeHex(sw.da, '#f3c39e');
+  const ao = safeHex(sw.ao, '#e8e4dc');
+  const quan = safeHex(sw.quan, '#3c5385');
+  const toc = safeHex(sw.toc, '#2a2228');
+  const tap = sw.tap ? safeHex(sw.tap, '#b84336') : '';
+  // Hair back for female characters
+  if (sw.nu) add('path', { d: 'M36 44 Q36 96 42 102 L78 102 Q84 96 84 44 Z', fill: toc });
+  // Legs / Skirt
+  if (sw.vay) {
+    add('path', { d: 'M38 104 L82 104 L90 132 L30 132 Z', fill: ao, stroke: '#17130f', 'stroke-width': 2.5, 'stroke-linejoin': 'round' });
+    add('rect', { x: 46, y: 132, width: 10, height: 16, rx: 4, fill: da });
+    add('rect', { x: 64, y: 132, width: 10, height: 16, rx: 4, fill: da });
+  } else {
+    add('rect', { x: 42, y: 102, width: 16, height: 42, rx: 5, fill: quan, stroke: '#17130f', 'stroke-width': 2.5 });
+    add('rect', { x: 62, y: 102, width: 16, height: 42, rx: 5, fill: quan, stroke: '#17130f', 'stroke-width': 2.5 });
+  }
+  // Arms & Torso
+  add('rect', { x: 24, y: 68, width: 16, height: 36, rx: 8, fill: ao, stroke: '#17130f', 'stroke-width': 2.5 });
+  add('rect', { x: 80, y: 68, width: 16, height: 36, rx: 8, fill: ao, stroke: '#17130f', 'stroke-width': 2.5 });
+  add('rect', { x: 38, y: 64, width: 44, height: 44, rx: 10, fill: ao, stroke: '#17130f', 'stroke-width': 2.5 });
+  if (tap) add('rect', { x: 44, y: 74, width: 32, height: 44, rx: 4, fill: tap, stroke: '#17130f', 'stroke-width': 2 });
+  // Head & Neck
+  add('rect', { x: 54, y: 54, width: 12, height: 14, fill: da });
+  add('circle', { cx: 60, cy: 38, r: 22, fill: da, stroke: '#17130f', 'stroke-width': 2.5 });
+  // Hair cap
+  add('path', { d: 'M38 38 C38 18 82 18 82 38 C76 28 66 26 60 30 C52 26 44 28 38 38 Z', fill: toc });
+  // Simple eyes & smile
+  add('circle', { cx: 52, cy: 40, r: 2.3, fill: '#17130f' });
+  add('circle', { cx: 68, cy: 40, r: 2.3, fill: '#17130f' });
+  if (sw.kinh) {
+    add('rect', { x: 46, y: 35, width: 12, height: 9, rx: 3, fill: 'none', stroke: '#17130f', 'stroke-width': 2 });
+    add('rect', { x: 62, y: 35, width: 12, height: 9, rx: 3, fill: 'none', stroke: '#17130f', 'stroke-width': 2 });
+    add('line', { x1: 58, y1: 39, x2: 62, y2: 39, stroke: '#17130f', 'stroke-width': 2 });
+  }
+  add('path', { d: 'M55 48 Q60 52 65 48', fill: 'none', stroke: '#17130f', 'stroke-width': 2, 'stroke-linecap': 'round' });
+  // Conical hat if applicable
+  if (sw.non) add('path', { d: 'M24 26 L60 4 L96 26 Z', fill: '#f2dfb0', stroke: '#8c6e3b', 'stroke-width': 2.2, 'stroke-linejoin': 'round' });
+  return s;
+}
+const BUOI_LABEL = { sang: 'Ban ngày', chieu: 'Hoàng hôn', dem: 'Ban đêm', nha: 'Trong nhà · tối', nhaSang: 'Trong nhà · sáng' };
+
 function buildThumbBox(item, section, isTable = false) {
   const meta = SECTION_META[section] || {};
   const cls = isTable ? 'mini' : ('thumb' + (meta.aspect === '1:1' ? ' sq' : '') + (item.contain || meta.contain ? ' bg-white' : ''));
@@ -1305,10 +1508,55 @@ function buildThumbBox(item, section, isTable = false) {
     box.append(setImgWithFallback(el('img'), item.anh, item.contain || meta.contain ? 'contain' : ''));
     return box;
   }
-  if (item.engineThumb) {
+  // Check cached 3D thumb first if user already drew this specific item on demand
+  if (item.engineThumb && item.engineThumb.engine === 'am') {
+    const key = `am:${item.engineThumb.kind}:${item.engineThumb.id}:${item.engineThumb.extra || ''}`;
+    if (state.thumbs.has(key) && state.thumbs.get(key)) {
+      box.dataset.contain = item.contain || meta.contain ? '1' : '0';
+      applyThumb(box, state.thumbs.get(key), false);
+      return box;
+    }
+    // Instant zero-WebGL cards for Anime so desktop PCs never lag or freeze
+    if (section === 'am_vai' && item.sw) {
+      if (isTable) {
+        const dot = el('div', { class: 'am-mini-sw' });
+        dot.style.background = safeHex(item.sw.ao, '#e8e4dc');
+        dot.style.color = '#17130f';
+        dot.textContent = (item.ten || 'NV').slice(0, 2).toUpperCase();
+        box.append(dot);
+      } else {
+        box.append(el('div', { class: 'am-char-card' }, buildAnimeCharSvg(item.sw)));
+      }
+      return box;
+    }
+    if (section === 'am_canh') {
+      const b = BUOI_LABEL[item.buoi] ? item.buoi : 'sang';
+      if (isTable) { box.textContent = '3D'; return box; }
+      box.append(
+        el('div', { class: 'am-scene-card b-' + b },
+          el('span', { class: 'sc-tag', text: BUOI_LABEL[b] || b }),
+          el('span', { class: 'sc-name', text: item.ten })
+        )
+      );
+      return box;
+    }
+    if (section === 'am_dovat') {
+      if (isTable) { box.textContent = 'ĐV'; return box; }
+      box.append(
+        el('div', { class: 'am-prop-card' },
+          el('span', { class: 'pr-tag', text: item.cam === 'dat' ? 'Đặt cảnh' : 'Cầm tay' }),
+          el('span', { class: 'pr-name', text: item.ten }),
+          el('span', { class: 'pr-kw', text: item.k || item.lenh || '' })
+        )
+      );
+      return box;
+    }
+  }
+  if (item.engineThumb && item.engineThumb.engine === 'kt') {
+    // Kịch tính uses fast pure 2D canvas — safe to auto-render smoothly
     box.dataset.contain = item.contain || meta.contain ? '1' : '0';
     box.append(el('span', { class: 'thumb-loading', text: isTable ? '…' : 'Đang vẽ…' }));
-    requestThumb(item.engineThumb.engine, item.engineThumb.kind, item.engineThumb.id, item.engineThumb.extra, box);
+    observeThumb(box, item.engineThumb);
     return box;
   }
   if (isTable) {
@@ -1332,14 +1580,24 @@ function itemStateLabel(item) {
 
 function renderSection(section) {
   if (AM_BRIDGE_SECTIONS.has(section) && !state.data.am) {
+    const err = state.bridgeErr.am;
     $('main').replaceChildren(
-      el('div', { class: 'empty' }, el('h3', { text: 'Đang nạp kho Anime…' }), el('p', { text: 'Lần đầu mở trang, máy đang đọc danh sách cảnh, nhân vật, đồ vật và cử chỉ.' }))
+      el('div', { class: 'empty' },
+        el('h3', { text: err ? 'Chưa nạp được kho Anime' : 'Đang nạp kho Anime…' }),
+        el('p', { text: err || 'Đang đọc danh sách cảnh, nhân vật, đồ vật và cử chỉ.' }),
+        err ? el('div', { class: 'empty-actions' }, el('button', { type: 'button', class: 'btn btn-primary', text: 'Thử nạp lại', onclick: () => { loadBridge('am', true); renderMain(); } })) : null
+      )
     );
     return;
   }
   if (KT_BRIDGE_SECTIONS.has(section) && !state.data.kt) {
+    const err = state.bridgeErr.kt;
     $('main').replaceChildren(
-      el('div', { class: 'empty' }, el('h3', { text: 'Đang nạp kho Kịch tính…' }), el('p', { text: 'Đang đọc danh sách nhân vật, bối cảnh, đồ vật và cử chỉ.' }))
+      el('div', { class: 'empty' },
+        el('h3', { text: err ? 'Chưa nạp được kho Kịch tính' : 'Đang nạp kho Kịch tính…' }),
+        el('p', { text: err || 'Đang đọc danh sách nhân vật, bối cảnh, đồ vật và cử chỉ.' }),
+        err ? el('div', { class: 'empty-actions' }, el('button', { type: 'button', class: 'btn btn-primary', text: 'Thử nạp lại', onclick: () => { loadBridge('kt', true); renderMain(); } })) : null
+      )
     );
     return;
   }
@@ -1609,12 +1867,17 @@ function renderEditor(section, item, isNew) {
   noteInp.value = item ? (item.ghichu || '') : '';
 
   const previewBox = el('div', { class: 'insp-preview' + (meta.aspect === '3:4' ? ' tall' : '') });
-  const updatePreview = () => {
-    if (previewUrl) {
-      previewBox.replaceChildren(setImgWithFallback(el('img'), previewUrl, meta.aspect === '4:3' && !meta.contain ? 'cover' : ''));
-    } else if (item && item.engineThumb) {
-      previewBox.replaceChildren(el('span', { class: 'thumb-loading', text: 'Đang vẽ xem trước…' }));
-      requestThumb(item.engineThumb.engine, item.engineThumb.kind, item.engineThumb.id, item.engineThumb.extra, previewBox);
+  const renderAnimePreviewFallback = () => {
+    if (section === 'am_vai' && item && item.sw) {
+      previewBox.replaceChildren(el('div', { class: 'am-char-card' }, buildAnimeCharSvg(item.sw)));
+    } else if (section === 'am_canh' && item) {
+      const b = BUOI_LABEL[item.buoi] ? item.buoi : 'sang';
+      previewBox.replaceChildren(
+        el('div', { class: 'am-scene-card b-' + b },
+          el('span', { class: 'sc-tag', text: BUOI_LABEL[b] || b }),
+          el('span', { class: 'sc-name', text: item.ten })
+        )
+      );
     } else {
       previewBox.replaceChildren(
         el('div', { class: 'thumb-text' },
@@ -1624,7 +1887,39 @@ function renderEditor(section, item, isNew) {
       );
     }
   };
-  updatePreview();
+  let draw3dBtn = null;
+  const updatePreview = (force3d = false) => {
+    if (previewUrl) {
+      previewBox.replaceChildren(setImgWithFallback(el('img'), previewUrl, meta.aspect === '4:3' && !meta.contain ? 'cover' : ''));
+    } else if (item && item.engineThumb && item.engineThumb.engine === 'am') {
+      const key = `am:${item.engineThumb.kind}:${item.engineThumb.id}:${item.engineThumb.extra || ''}`;
+      if (state.thumbs.has(key) && state.thumbs.get(key)) {
+        previewBox.dataset.contain = (item.contain || meta.contain) ? '1' : '0';
+        applyThumb(previewBox, state.thumbs.get(key), false);
+      } else if (force3d) {
+        previewBox.dataset.contain = (item.contain || meta.contain) ? '1' : '0';
+        previewBox.replaceChildren(el('span', { class: 'thumb-loading', text: 'Đang dựng ảnh 3D…' }));
+        requestThumb(item.engineThumb.engine, item.engineThumb.kind, item.engineThumb.id, item.engineThumb.extra, previewBox, true);
+      } else {
+        renderAnimePreviewFallback();
+      }
+    } else if (item && item.engineThumb) {
+      previewBox.dataset.contain = (item.contain || meta.contain) ? '1' : '0';
+      previewBox.replaceChildren(el('span', { class: 'thumb-loading', text: 'Đang vẽ xem trước…' }));
+      requestThumb(item.engineThumb.engine, item.engineThumb.kind, item.engineThumb.id, item.engineThumb.extra, previewBox, true);
+    } else {
+      renderAnimePreviewFallback();
+    }
+  };
+  updatePreview(false);
+  if (item && item.engineThumb && item.engineThumb.engine === 'am' && !previewUrl) {
+    draw3dBtn = el('button', {
+      type: 'button',
+      class: 'btn btn-sm',
+      text: 'Vẽ ảnh 3D (có thể nặng trên máy tính)',
+      onclick: () => updatePreview(true),
+    });
+  }
 
   const fileInp = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp' });
   const dzText = el('span', { text: isNew ? 'Chọn hoặc kéo ảnh vào đây (PNG / JPG / WebP)' : 'Bấm để thay ảnh mới (giữ nguyên nếu để trống)' });
@@ -1652,6 +1947,7 @@ function renderEditor(section, item, isNew) {
   const body = el('div', { class: 'insp-body' });
   if (isNew) body.append(el('div', { class: 'field' }, el('label', { text: 'Loại tài nguyên' }), secPicker));
   body.append(previewBox);
+  if (draw3dBtn) body.append(el('div', { style: 'margin:-4px 0 12px' }, draw3dBtn));
 
   if (!isNew) {
     if (item.lenh) body.append(el('div', { class: 'insp-cmd', text: item.lenh }));
@@ -1847,9 +2143,22 @@ function renderMain() {
 }
 
 function renderAll() {
-  renderChrome();
-  renderMain();
-  renderInspector();
+  try {
+    renderChrome();
+    renderMain();
+    renderInspector();
+  } catch (err) {
+    const main = $('main');
+    if (main) {
+      main.replaceChildren(
+        el('div', { class: 'empty' },
+          el('h3', { text: 'Có lỗi khi hiển thị thư viện' }),
+          el('p', { text: (err && err.message) || 'Vui lòng tải lại trang.' }),
+          el('div', { class: 'empty-actions' }, el('button', { type: 'button', class: 'btn btn-primary', text: 'Tải lại', onclick: () => location.reload() }))
+        )
+      );
+    }
+  }
 }
 
 // ---------- Global Events ----------
@@ -1887,8 +2196,13 @@ addEventListener('keydown', (e) => {
   }
 });
 
-// Boot
-loadAll(true);
+addEventListener('pagehide', () => {
+  releaseBridge('am');
+  releaseBridge('kt');
+});
+
+// Boot without spawning heavy WebGL2/2D iframes on Overview
+loadAll(false);
 })();
 </script>
 </body>
