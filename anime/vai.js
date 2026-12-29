@@ -39,9 +39,59 @@ V('hoang_hau','Hoàng hậu',['hoàng hậu','quý phi','quý phi độc ác','c
 V('hoang_tu','Hoàng tử',['hoàng tử','thái tử','vương gia','vương gia lạnh lùng','chàng hoàng tử'],{toc:4,khan:m('#f0c03a','#a86a2a'),taydai:1,ao:m('#3f7fc0'),aoK:'long_bao',vay:.16,quan:m('#2a4a7a'),giay:m('#3a2a2a'),giong:'Thiện Minh'});
 V('cong_chua','Công chúa',['công chúa','tiên nữ','nàng tiên','cô tiên','tiểu thư xuyên không','cung nữ'],{toc:3,nu:1,bang:1,khan:m('#ffd76a','#b0803a'),taydai:1,ao:m('#f5a8c8','#a8629a'),aoK:'co_trang',vay:.12,quan:m('#f5a8c8'),giong:'Ngọc Huyền',sc:.95,mat:{nu:1}});
 V('linh','Lính hầu',['lính','lính hầu','quan','quan lại','tướng quân','thái giám','lính canh'],{toc:5,bang:1,khan:m('#c8362c'),taydai:1,ao:m('#a8402f'),aoK:'co_trang',vay:.36,quan:m('#3a3f5a'),giay:m('#2a2030'),giong:'Xuân Vĩnh'});
-V('phu_ong','Phú ông',['phú ông','địa chủ','lý thông','bá hộ','lão nhà giàu','người anh'],{toc:4,bang:1,khan:m('#2f4a8a'),bung:.18,taydai:1,ao:m('#6a3f8a'),aoK:'long_bao',vay:.16,quan:m('#3a2a4a'),giong:'Adam bựa',mat:{mep:'#281d24'}});
+V('phu_ong','Phú ông',['phú ông','địa chủ','lý thông','bá hộ','lão nhà giàu','người anh'],{toc:4,bang:1,khan:m('#3a2b25','#1f1613'),bung:.18,taydai:1,ao:m('#46322b','#241915'),aoK:'long_bao',vay:.16,quan:m('#ebe5d9','#a8a092'),giay:m('#7b5239','#422a1b'),giong:'Adam bựa',mat:{mep:'#281d24'},anh2d:{dung:'/am/nv/phu_ong/dung.png',noi:'/am/nv/phu_ong/noi.png',cuoi:'/am/nv/phu_ong/cuoi.png',buon:'/am/nv/phu_ong/buon.png',cao:1.72}});
 V('me_ngheo','Mẹ nghèo',['mẹ nghèo','bà mẹ nghèo','bà lão nghèo','người mẹ'],{toc:1,nu:1,toc_:['#8a828a','#4a4458'],da:daNau,taydai:1,ao:m('#8a6a50'),aoK:'co_trang',vay:.18,quan:m('#4a3a34'),giong:'Đoan Trang',sc:.92,mat:{gia:1,nu:1}});
-V('yeu_quai','Yêu quái',['yêu quái','chằn tinh','quỷ','đại bàng','yêu tinh','hồ ly'],{toc:0,toc_:m('#c8362c'),da:['#9fc07a','#4f7a5a'],ao:m('#4a3a5a'),aoK:'co_trang',vay:.36,quan:m('#3a2a3a'),giay:m('#4f7a5a'),giong:'Adam bựa',sc:1.12,bung:.10});}
+V('yeu_quai','Yêu quái',['yêu quái','chằn tinh','quỷ','đại bàng','yêu tinh','hồ ly'],{toc:0,toc_:m('#c8362c'),da:['#9fc07a','#4f7a5a'],ao:m('#4a3a5a'),aoK:'co_trang',vay:.36,quan:m('#3a2a3a'),giay:m('#4f7a5a'),giong:'Adam bựa',sc:1.12,bung:.10});
+V('bom','Bờm',['bờm','thằng bờm','bé bờm','cậu bé bờm','bom'],{toc:8,da:['#f2c098','#b06d70'],ao:m('#6b4836','#38231d'),aoK:'cai_giua',co:m('#543728','#2c1b16'),quan:m('#5b3d2d','#2f1e18'),giay:['#efc09a','#b06d70'],giong:'Quỳnh Anh',sc:.68,anh2d:{dung:'/am/nv/bom/dung.png',noi:'/am/nv/bom/noi.png',cuoi:'/am/nv/bom/cuoi.png',buon:'/am/nv/bom/buon.png',cao:1.26}});
+}
+// ---------- NHÂN VẬT ẢNH 2D TÁCH NỀN (giống sát ảnh tham chiếu) ----------
+const _ANH2D={};
+let _C2D_TMP=null;
+function taiAnh2d(url){if(!url||typeof Image!=='function')return null;if(_ANH2D[url])return _ANH2D[url];const im=new Image();im.referrerPolicy='no-referrer';im.decoding='async';im.src=url;_ANH2D[url]=im;return im;}
+function chonAnh2d(k,e,noiMo,t){const a=k&&k.anh2d;if(!a)return null;if(noiMo>.08&&a.noi)return(Math.sin(t*10)>-.35?a.noi:(e==='cuoi'||e==='mung'?a.cuoi||a.dung:a.dung));if((e==='cuoi'||e==='mung')&&a.cuoi)return a.cuoi;if((e==='buon'||e==='khoc'||e==='gian'||e==='ngac')&&a.buon)return a.buon;return a.dung||a.noi||a.cuoi||a.buon||null;}
+function veAnh2d(g,cam,n,B,t,o={}){
+ const k=VAI[n.vai];if(!k||!k.anh2d)return false;
+ const url=chonAnh2d(k,n.bieuCam||'n',n.noiMo||0,t||0);
+ const im=taiAnh2d(url)||taiAnh2d(k.anh2d.dung);
+ if(!im||!im.complete||!im.naturalWidth)return false;
+ const vt=n.d&&n.d.vt||[0,0,3];
+ const pChan=pj(cam,[vt[0],vt[1]||0,vt[2]]),pDau=pj(cam,[vt[0],(vt[1]||0)+(k.anh2d.cao||1.26),vt[2]]);
+ if(!pChan||!pDau||vt[2]<(cam.z||0)+.15)return false;
+ const noi=n.noiMo||0;
+ const tho=1+.010*Math.sin((t||0)*2.5+(n.p&&n.p.s||0));
+ const nhun=1+Math.min(1,noi)*.022;
+ const dh=Math.max(40,(pChan[1]-pDau[1])*tho*nhun);
+ const dw=dh*(im.naturalWidth/im.naturalHeight);
+ const dy=pChan[1]-dh;
+ const dx=pChan[0]-dw/2;
+ const flip=n.d&&Math.sin((n.d.yaw||Math.PI)-Math.PI)<-.28?-1:1;
+ const B_=B||{};
+ const ms=B_.MS||[1,1,1];
+ const tintNight=ms[0]<.90&&ms[2]>.88?'rgba(24,38,92,.32)':(ms[0]>=.98&&ms[2]<=.90?'rgba(255,148,84,.12)':'');
+ g.save();
+ g.translate(pChan[0],pChan[1]);
+ if(flip<0)g.scale(-1,1);
+ if(tintNight&&typeof document!=='undefined'&&document.createElement){
+  const tw=Math.max(1,Math.ceil(dw)),th=Math.max(1,Math.ceil(dh));
+  if(!_C2D_TMP)_C2D_TMP=document.createElement('canvas');
+  if(_C2D_TMP.width!==tw)_C2D_TMP.width=tw;
+  if(_C2D_TMP.height!==th)_C2D_TMP.height=th;
+  const q=_C2D_TMP.getContext('2d');
+  q.clearRect(0,0,tw,th);
+  q.globalCompositeOperation='source-over';
+  q.drawImage(im,0,0,tw,th);
+  q.globalCompositeOperation='source-atop';
+  q.fillStyle=tintNight;
+  q.fillRect(0,0,tw,th);
+  q.globalCompositeOperation='source-over';
+  g.drawImage(_C2D_TMP,-dw/2,-dh,dw,dh);
+ }else{
+  g.drawImage(im,-dw/2,-dh,dw,dh);
+ }
+ g.restore();
+ return true;
+}
+if(typeof Image==='function'){for(const v of Object.values(VAI))if(v&&v.anh2d){for(const u of Object.values(v.anh2d))if(typeof u==='string')taiAnh2d(u);}}
 const NU_TEN=/^(linh|hoa|lan|ngọc|mai|hương|thảo|trang|huyền|vy|vi|my|hà|thu|hằng|nga|yến|nhung|ngân|chi|quỳnh|trâm|thủy|thúy|hạnh|loan|phương|như|diệp|châu|minh châu|ánh|tuyết|bích|dung|oanh|xuân|nhi|hiền|đào|cúc)$/;
 // tên hoặc kiểu nhân vật -> mã vai. Trả null nếu không đoán được
 function timVai(s){s=s.normalize('NFC').toLowerCase().replace(/giọng\s+.*/,'').replace(/[.,]/g,' ').replace(/\s+/g,' ').trim();let b=null,d=0;for(const[id,v]of Object.entries(VAI)){if(!v.goi)continue;for(const g of[v.ten.toLowerCase(),...v.goi]){if(g===s)return id;if(g.length>2&&g.length>d&&new RegExp('(^|\\s)'+g+'($|\\s)').test(s)){d=g.length;b=id;}}}if(b)return b;const cuoi=s.split(' ').pop();return NU_TEN.test(cuoi)||NU_TEN.test(s)?'nu':null;}

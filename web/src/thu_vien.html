@@ -233,6 +233,9 @@ a:hover{text-decoration:underline}
 .thumb-loading{font-size:11px;color:var(--soft);font-family:var(--mono)}
 .am-char-card{width:100%;height:100%;display:flex;align-items:flex-end;justify-content:center;background:linear-gradient(180deg,#d8e9f5 0%,#f5ead5 100%);overflow:hidden}
 .am-char-card svg{width:78%;height:88%;display:block}
+.am-char-card img{width:100%;height:100%;object-fit:contain;object-position:bottom center;padding:8px 6px 0;display:block}
+.pose-row{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 12px}
+.pose-row .btn.active{background:var(--ink);color:#fff;border-color:var(--ink)}
 .am-scene-card{width:100%;height:100%;display:flex;flex-direction:column;justify-content:space-between;padding:12px;color:#fff;position:relative}
 .am-scene-card.b-sang{background:linear-gradient(180deg,#4a90d9 0%,#a9d4f5 62%,#d7c8a5 100%);color:#17130f}
 .am-scene-card.b-chieu{background:linear-gradient(180deg,#d86c52 0%,#f2b27b 62%,#8c6f59 100%);color:#fff}
@@ -675,7 +678,7 @@ const state = {
 // Lightweight catalog cache in sessionStorage (text-only, ~20 KB) so Overview counts appear instantly with 0 iframes
 function readCachedCat(kind) {
   try {
-    const raw = sessionStorage.getItem('tv_cat_v2_' + kind);
+    const raw = sessionStorage.getItem('tv_cat_v6_' + kind);
     if (!raw) return null;
     const obj = JSON.parse(raw);
     return obj && typeof obj === 'object' ? obj : null;
@@ -683,7 +686,7 @@ function readCachedCat(kind) {
 }
 function saveCachedCat(kind, data) {
   try {
-    if (data && typeof data === 'object') sessionStorage.setItem('tv_cat_v2_' + kind, JSON.stringify(data));
+    if (data && typeof data === 'object') sessionStorage.setItem('tv_cat_v6_' + kind, JSON.stringify(data));
   } catch {}
 }
 state.data.am = readCachedCat('am');
@@ -1483,8 +1486,12 @@ function buildAnimeCharSvg(sw) {
   // Head & Neck
   add('rect', { x: 54, y: 54, width: 12, height: 14, fill: da });
   add('circle', { cx: 60, cy: 38, r: 22, fill: da, stroke: '#17130f', 'stroke-width': 2.5 });
-  // Hair cap
-  add('path', { d: 'M38 38 C38 18 82 18 82 38 C76 28 66 26 60 30 C52 26 44 28 38 38 Z', fill: toc });
+  // Hair cap (or shaved head with front tuft for Bom)
+  if (sw.chom) {
+    add('path', { d: 'M51 18 Q60 11 69 18 L66 28 Q60 24 54 28 Z', fill: toc });
+  } else {
+    add('path', { d: 'M38 38 C38 18 82 18 82 38 C76 28 66 26 60 30 C52 26 44 28 38 38 Z', fill: toc });
+  }
   // Simple eyes & smile
   add('circle', { cx: 52, cy: 40, r: 2.3, fill: '#17130f' });
   add('circle', { cx: 68, cy: 40, r: 2.3, fill: '#17130f' });
@@ -1505,7 +1512,11 @@ function buildThumbBox(item, section, isTable = false) {
   const cls = isTable ? 'mini' : ('thumb' + (meta.aspect === '1:1' ? ' sq' : '') + (item.contain || meta.contain ? ' bg-white' : ''));
   const box = el('div', { class: cls });
   if (item.anh) {
-    box.append(setImgWithFallback(el('img'), item.anh, item.contain || meta.contain ? 'contain' : ''));
+    if (!isTable && item.anh2d) {
+      box.append(el('div', { class: 'am-char-card' }, setImgWithFallback(el('img'), item.anh, '')));
+      return box;
+    }
+    box.append(setImgWithFallback(el('img'), item.anh, item.contain || meta.contain || item.anh2d ? 'contain' : ''));
     return box;
   }
   // Check cached 3D thumb first if user already drew this specific item on demand
@@ -1912,7 +1923,32 @@ function renderEditor(section, item, isNew) {
     }
   };
   updatePreview(false);
-  if (item && item.engineThumb && item.engineThumb.engine === 'am' && !previewUrl) {
+  let poseRow = null;
+  if (item && item.anh2d && !previewUrl) {
+    const poseDefs = [['dung', 'Đứng'], ['noi', 'Nói'], ['cuoi', 'Cười'], ['buon', 'Buồn']].filter(([k]) => item.anh2d[k]);
+    if (poseDefs.length) {
+      const renderPosePreview = (url) => {
+        previewBox.replaceChildren(el('div', { class: 'am-char-card' }, setImgWithFallback(el('img'), url, '')));
+      };
+      renderPosePreview(item.anh2d[poseDefs[0][0]]);
+      const btns = [];
+      poseRow = el('div', { class: 'pose-row' });
+      poseDefs.forEach(([k, label], idx) => {
+        const b = el('button', {
+          type: 'button',
+          class: 'btn btn-sm' + (idx === 0 ? ' active' : ''),
+          text: label,
+          onclick: () => {
+            btns.forEach((x) => x.classList.remove('active'));
+            b.classList.add('active');
+            renderPosePreview(item.anh2d[k]);
+          },
+        });
+        btns.push(b);
+        poseRow.append(b);
+      });
+    }
+  } else if (item && item.engineThumb && item.engineThumb.engine === 'am' && !previewUrl) {
     draw3dBtn = el('button', {
       type: 'button',
       class: 'btn btn-sm',
@@ -1947,6 +1983,7 @@ function renderEditor(section, item, isNew) {
   const body = el('div', { class: 'insp-body' });
   if (isNew) body.append(el('div', { class: 'field' }, el('label', { text: 'Loại tài nguyên' }), secPicker));
   body.append(previewBox);
+  if (poseRow) body.append(poseRow);
   if (draw3dBtn) body.append(el('div', { style: 'margin:-4px 0 12px' }, draw3dBtn));
 
   if (!isNew) {

@@ -400,7 +400,7 @@ const trang = h => new Response(
   injectChungTop(h).replace(/(<\/body>\s*)?<\/html>\s*$/, () => SUA_CANH + '</body></html>'),
   { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } }
 );
-const AM_HTML = AM_PAGE.replace(AM_SCRIPT_RE, '<script src="/am/all.js?v=1"></script>');
+const AM_HTML = AM_PAGE.replace(AM_SCRIPT_RE, '<script src="/am/all.js?v=5"></script>');
 const KT_HTML = KT_PAGE.replace(KT_SCRIPT_RE, '<script src="/kt/all.js?v=1"></script>');
 export default {
   async fetch(req, env, ctx) {
@@ -546,9 +546,18 @@ export default {
       // ---------- PHIM ANIME (vẽ bằng code) ----------
       if (p === '/am/all.js') {
         return cachedStatic(
-          ctx, 'am-bundle-v1', 'text/javascript; charset=utf-8', 1800,
+          ctx, 'am-bundle-v5', 'text/javascript; charset=utf-8', 1800,
           'private, max-age=3600, stale-while-revalidate=86400',
           () => buildBundleResponse(env, AM_SCRIPT_FILES.map((n) => `anime/${n}.js`))
+        );
+      }
+      const nvImg = p.match(/^\/am\/nv\/([a-z0-9_]{1,40})\/([a-z0-9_]{1,24})\.png$/);
+      if (nvImg) {
+        const fp = `anime/nv/${nvImg[1]}/${nvImg[2]}.png`;
+        return cachedStatic(
+          ctx, `nvimg:${fp}`, 'image/png', 86400,
+          'private, max-age=86400, stale-while-revalidate=604800',
+          () => rawFile(env, fp)
         );
       }
       let am = p.match(/^\/am\/(?:([a-z0-9_]+)\.js|mau\/([a-z_]+)\.txt)$/);
@@ -1027,14 +1036,14 @@ export default {
       }
       if (p === '/thu-vien/xem-am') {
         return new Response(`<!doctype html><html lang="vi"><meta charset="utf-8"><body style="margin:0;background:#fff">
-<script src="/am/all.js?v=1"></script>
+<script src="/am/all.js?v=5"></script>
 <script>(()=>{
-const COT=/^(trai_ngheo|co_tam|co_cam|di_ghe|but|vua|hoang_hau|hoang_tu|cong_chua|linh|phu_ong|me_ngheo|yeu_quai)$/;
+const COT=/^(trai_ngheo|co_tam|co_cam|di_ghe|but|vua|hoang_hau|hoang_tu|cong_chua|linh|phu_ong|me_ngheo|yeu_quai|bom)$/;
 const slug=s=>String(s||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,55)||'muc';
 const hex=c=>(typeof c==='string'&&/^#[0-9a-f]{3,6}$/i.test(c))?c:'';
 const getCatalog=()=>({
   canh:Object.entries(typeof KHO!=='undefined'&&KHO||{}).filter(([,v])=>v&&!v.tu&&v.ten).map(([id,v])=>({id:slug(id),rawId:id,ten:v.ten,nhom:v.kenh==='cotich'?'Cảnh cổ tích':'Cảnh du học',k:(Array.isArray(v.buoi)?v.buoi.join(', '):(v.b||'')),am:(Array.isArray(v.buoi)?v.buoi[0]:(v.b||''))||'',buoi:Array.isArray(v.buoi)?v.buoi[0]:(v.b||'sang'),lenh:'CẢNH: '+v.ten})),
-  vai:Object.entries(typeof VAI!=='undefined'&&VAI||{}).filter(([,v])=>v&&v.ten&&!v.tu).map(([id,v])=>({id:slug(v.id||id),rawId:v.id||id,ten:v.ten,nhom:COT.test(v.id||id)?'Cổ tích':'Hiện đại / Du học',k:'',lenh:'VAI: '+v.ten+' = '+v.ten,sw:{da:hex(v.da&&v.da[0])||'#f3c39e',ao:hex(v.ao&&v.ao[0])||'#e8e4dc',quan:hex(v.quan&&v.quan[0])||'#3c5385',toc:hex(v.toc_&&v.toc_[0])||'#2a2228',tap:v.tapde?hex(v.tap&&v.tap[0])||'#b84336':'',nu:!!v.nu,non:!!v.non,vay:!!v.vay,kinh:!!(v.mat&&v.mat.kinh)}})),
+  vai:Object.entries(typeof VAI!=='undefined'&&VAI||{}).filter(([,v])=>v&&v.ten&&!v.tu).map(([id,v])=>({id:slug(v.id||id),rawId:v.id||id,ten:v.ten,nhom:COT.test(v.id||id)?'Cổ tích':'Hiện đại / Du học',k:'',lenh:'VAI: '+v.ten+' = '+v.ten,anh:v.anh2d&&v.anh2d.dung||'',anh2d:v.anh2d?{dung:v.anh2d.dung||'',noi:v.anh2d.noi||'',cuoi:v.anh2d.cuoi||'',buon:v.anh2d.buon||''}:null,sw:{da:hex(v.da&&v.da[0])||'#f3c39e',ao:hex(v.ao&&v.ao[0])||'#e8e4dc',quan:hex(v.quan&&v.quan[0])||'#3c5385',toc:hex(v.toc_&&v.toc_[0])||'#2a2228',tap:v.tapde?hex(v.tap&&v.tap[0])||'#b84336':'',nu:!!v.nu,non:!!v.non,vay:!!v.vay,kinh:!!(v.mat&&v.mat.kinh),chom:v.toc===8}})),
   nghe:Object.entries(typeof NGHE!=='undefined'?NGHE:{}).map(([ten,mota])=>({id:'nghe_'+slug(ten),rawId:ten,ten,nhom:'Nghề nghiệp / kiểu người',k:String(mota||''),lenh:'VAI: Tên = '+ten})),
   dovat:Object.entries(typeof VAT!=='undefined'?VAT:{}).filter(([,v])=>v&&!v.tu&&v.ten).map(([id,v])=>({id:slug(id),rawId:id,ten:v.ten,nhom:v.cam==='dat'?'Đồ đặt trong cảnh':'Đồ cầm tay',cam:v.cam||'',k:(v.goi||[]).join(', '),lenh:v.cam==='dat'?'ĐẶT: '+v.ten:'cầm '+v.ten})),
   cuchi:Object.keys(typeof CUCHI!=='undefined'?CUCHI:{}).map(id=>({id:'cc_'+slug(id),rawId:id,ten:id,nhom:id==='nói'||id==='đi vào'?'Tự động':'Cử chỉ diễn xuất',k:(typeof CU_KHAC!=='undefined'&&CU_KHAC[id]?CU_KHAC[id].join(', '):''),lenh:'[Tên: '+id+']'})),
