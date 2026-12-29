@@ -17,6 +17,14 @@ def nap_anh2d():
         for fn in sorted(glob.glob(os.path.join(nv, '*', '*.png'))):
             rel = os.path.relpath(fn, nv).replace(os.sep, '/')
             m[f'/am/nv/{rel}'] = 'data:image/png;base64,' + base64.b64encode(open(fn, 'rb').read()).decode('ascii')
+    cd = os.path.join(O, 'canh')
+    if os.path.isdir(cd):
+        for fn in sorted(glob.glob(os.path.join(cd, '*'))):
+            ext = os.path.splitext(fn)[1].lower()
+            if ext not in ('.jpg', '.jpeg', '.png', '.webp'): continue
+            mime = 'image/png' if ext == '.png' else 'image/webp' if ext == '.webp' else 'image/jpeg'
+            rel = os.path.basename(fn)
+            m[f'/am/canh/{rel}'] = f'data:{mime};base64,' + base64.b64encode(open(fn, 'rb').read()).decode('ascii')
     return m
 def mo(p):
     a = ['--ignore-gpu-blocklist', '--allow-file-access-from-files', '--force-color-profile=srgb']; mt = dict(os.environ); mesa = glob.glob('/usr/share/vulkan/icd.d/lvp_icd*.json')

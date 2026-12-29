@@ -66,7 +66,7 @@ const KT_SCRIPT_FILES = [
 ];
 const AM_SCRIPT_RE = /<script src=\/am\/nguoi3d\.js><\/script>[\s\S]*?<script src=\/am\/ve_them\.js><\/script>/;
 const KT_SCRIPT_RE = /<script src=\/am\/hinh_chung\.js><\/script>[\s\S]*?<script src="\/kt\/may\.js\?v=2"><\/script>/;
-const AM_HTML = AM_PAGE.replace(AM_SCRIPT_RE, '<script src="/am/all.js?v=6"></script>');
+const AM_HTML = AM_PAGE.replace(AM_SCRIPT_RE, '<script src="/am/all.js?v=7"></script>');
 const KT_HTML = KT_PAGE.replace(KT_SCRIPT_RE, '<script src="/kt/all.js?v=1"></script>');
 const bundleMemo = new Map();
 async function sendLocalBundle(res, key, relPaths) {
@@ -833,6 +833,12 @@ app.get('/am/nv/:id/:pose.png', (req, res) => {
   if (!/^[a-z0-9_]{1,40}$/.test(req.params.id) || !/^[a-z0-9_]{1,24}$/.test(req.params.pose)) return res.status(404).send('Không có');
   return sendLocalFile(res, `anime/nv/${req.params.id}/${req.params.pose}.png`, 'image/png', 'private, max-age=86400, stale-while-revalidate=604800');
 });
+app.get('/am/canh/:file', (req, res) => {
+  const m = String(req.params.file || '').match(/^([a-z0-9_]{1,40})\.(jpg|png|webp)$/);
+  if (!m) return res.status(404).send('Không có');
+  const mime = m[2] === 'png' ? 'image/png' : m[2] === 'webp' ? 'image/webp' : 'image/jpeg';
+  return sendLocalFile(res, `anime/canh/${m[1]}.${m[2]}`, mime, 'private, max-age=86400, stale-while-revalidate=604800');
+});
 app.get('/am/:name.js', (req, res) => {
   if (!/^[a-z0-9_]+$/.test(req.params.name)) return res.status(404).send('Không có');
   return sendLocalFile(res, `anime/${req.params.name}.js`, 'text/javascript; charset=utf-8', 'private, max-age=3600, stale-while-revalidate=86400');
@@ -1417,13 +1423,13 @@ app.get('/thu-vien/xem-am', (_req, res) => {
   res.setHeader('content-type', 'text/html; charset=utf-8');
   res.setHeader('cache-control', 'no-store');
   res.send(`<!doctype html><html lang="vi"><meta charset="utf-8"><body style="margin:0;background:#fff">
-<script src="/am/all.js?v=6"></script>
+<script src="/am/all.js?v=7"></script>
 <script>(()=>{
 const COT=/^(trai_ngheo|co_tam|co_cam|di_ghe|but|vua|hoang_hau|hoang_tu|cong_chua|linh|phu_ong|me_ngheo|yeu_quai|bom)$/;
 const slug=s=>String(s||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,55)||'muc';
 const hex=c=>(typeof c==='string'&&/^#[0-9a-f]{3,6}$/i.test(c))?c:'';
 const getCatalog=()=>({
-  canh:Object.entries(typeof KHO!=='undefined'&&KHO||{}).filter(([,v])=>v&&!v.tu&&v.ten).map(([id,v])=>({id:slug(id),rawId:id,ten:v.ten,nhom:v.kenh==='cotich'?'Cảnh cổ tích':'Cảnh du học',k:(Array.isArray(v.buoi)?v.buoi.join(', '):(v.b||'')),am:(Array.isArray(v.buoi)?v.buoi[0]:(v.b||''))||'',buoi:Array.isArray(v.buoi)?v.buoi[0]:(v.b||'sang'),lenh:'CẢNH: '+v.ten})),
+  canh:Object.entries(typeof KHO!=='undefined'&&KHO||{}).filter(([,v])=>v&&!v.tu&&v.ten).map(([id,v])=>({id:slug(id),rawId:id,ten:v.ten,nhom:v.kenh==='cotich'?'Cảnh cổ tích':'Cảnh du học',k:(Array.isArray(v.buoi)?v.buoi.join(', '):(v.b||'')),am:(Array.isArray(v.buoi)?v.buoi[0]:(v.b||''))||'',buoi:Array.isArray(v.buoi)?v.buoi[0]:(v.b||'sang'),lenh:'CẢNH: '+v.ten,anh:v.anh2d||''})),
   vai:Object.entries(typeof VAI!=='undefined'&&VAI||{}).filter(([,v])=>v&&v.ten&&!v.tu).map(([id,v])=>({id:slug(v.id||id),rawId:v.id||id,ten:v.ten,nhom:COT.test(v.id||id)?'Cổ tích':'Hiện đại / Du học',k:'',lenh:'VAI: '+v.ten+' = '+v.ten,anh:v.anh2d&&v.anh2d.dung||'',anh2d:v.anh2d?{dung:v.anh2d.dung||'',noi:v.anh2d.noi||'',cuoi:v.anh2d.cuoi||'',buon:v.anh2d.buon||''}:null,sw:{da:hex(v.da&&v.da[0])||'#f3c39e',ao:hex(v.ao&&v.ao[0])||'#e8e4dc',quan:hex(v.quan&&v.quan[0])||'#3c5385',toc:hex(v.toc_&&v.toc_[0])||'#2a2228',tap:v.tapde?hex(v.tap&&v.tap[0])||'#b84336':'',nu:!!v.nu,non:!!v.non,vay:!!v.vay,kinh:!!(v.mat&&v.mat.kinh),chom:v.toc===8}})),
   nghe:Object.entries(typeof NGHE!=='undefined'?NGHE:{}).map(([ten,mota])=>({id:'nghe_'+slug(ten),rawId:ten,ten,nhom:'Nghề nghiệp / kiểu người',k:String(mota||''),lenh:'VAI: Tên = '+ten})),
   dovat:Object.entries(typeof VAT!=='undefined'?VAT:{}).filter(([,v])=>v&&!v.tu&&v.ten).map(([id,v])=>({id:slug(id),rawId:id,ten:v.ten,nhom:v.cam==='dat'?'Đồ đặt trong cảnh':'Đồ cầm tay',cam:v.cam||'',k:(v.goi||[]).join(', '),lenh:v.cam==='dat'?'ĐẶT: '+v.ten:'cầm '+v.ten})),

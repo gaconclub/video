@@ -51,7 +51,7 @@ let _C2D_TMP=null;
 function urlAnh2d(u){
  if(!u||typeof u!=='string')return u;
  if(typeof window!=='undefined'&&window._ANH2D_URL&&window._ANH2D_URL[u])return window._ANH2D_URL[u];
- if(typeof location!=='undefined'&&location.protocol==='file:'&&u.startsWith('/am/nv/'))return u.slice(4);
+ if(typeof location!=='undefined'&&location.protocol==='file:'&&(u.startsWith('/am/nv/')||u.startsWith('/am/canh/')))return u.slice(4);
  return u;
 }
 function taiAnh2d(url){
@@ -74,6 +74,7 @@ function choAnh2d(ms=8000){
  if(typeof Image!=='function')return Promise.resolve();
  const list=[];
  for(const v of Object.values(VAI))if(v&&v.anh2d)for(const u of Object.values(v.anh2d))if(typeof u==='string'){taiAnh2d(u);if(_ANH2D_P[u])list.push(_ANH2D_P[u]);}
+ if(typeof KHO==='object'&&KHO){for(const k of Object.values(KHO))if(k&&typeof k.anh2d==='string'){taiAnh2d(k.anh2d);if(_ANH2D_P[k.anh2d])list.push(_ANH2D_P[k.anh2d]);}}
  if(!list.length)return Promise.resolve();
  return Promise.race([
   Promise.all(list).then(()=>Promise.all(Object.values(_ANH2D).map(im=>im&&im.complete&&im.naturalWidth&&typeof im.decode==='function'?im.decode().catch(()=>{}):null))),

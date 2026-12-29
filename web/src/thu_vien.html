@@ -678,7 +678,7 @@ const state = {
 // Lightweight catalog cache in sessionStorage (text-only, ~20 KB) so Overview counts appear instantly with 0 iframes
 function readCachedCat(kind) {
   try {
-    const raw = sessionStorage.getItem('tv_cat_v7_' + kind);
+    const raw = sessionStorage.getItem('tv_cat_v8_' + kind);
     if (!raw) return null;
     const obj = JSON.parse(raw);
     return obj && typeof obj === 'object' ? obj : null;
@@ -686,7 +686,7 @@ function readCachedCat(kind) {
 }
 function saveCachedCat(kind, data) {
   try {
-    if (data && typeof data === 'object') sessionStorage.setItem('tv_cat_v7_' + kind, JSON.stringify(data));
+    if (data && typeof data === 'object') sessionStorage.setItem('tv_cat_v8_' + kind, JSON.stringify(data));
   } catch {}
 }
 state.data.am = readCachedCat('am');
@@ -1902,6 +1902,8 @@ function renderEditor(section, item, isNew) {
   const updatePreview = (force3d = false) => {
     if (previewUrl) {
       previewBox.replaceChildren(setImgWithFallback(el('img'), previewUrl, meta.aspect === '4:3' && !meta.contain ? 'cover' : ''));
+    } else if (item && item.anh && !item.anh2d && !force3d) {
+      previewBox.replaceChildren(setImgWithFallback(el('img'), item.anh, (item.contain || meta.contain) ? 'contain' : 'cover'));
     } else if (item && item.engineThumb && item.engineThumb.engine === 'am') {
       const key = `am:${item.engineThumb.kind}:${item.engineThumb.id}:${item.engineThumb.extra || ''}`;
       if (state.thumbs.has(key) && state.thumbs.get(key)) {
@@ -1948,7 +1950,7 @@ function renderEditor(section, item, isNew) {
         poseRow.append(b);
       });
     }
-  } else if (item && item.engineThumb && item.engineThumb.engine === 'am' && !previewUrl) {
+  } else if (item && item.engineThumb && item.engineThumb.engine === 'am' && !previewUrl && !item.anh) {
     draw3dBtn = el('button', {
       type: 'button',
       class: 'btn btn-sm',

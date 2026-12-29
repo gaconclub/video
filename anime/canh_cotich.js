@@ -1,5 +1,5 @@
 // KHO CẢNH CỔ TÍCH
-KHO.lang_da={ten:'Làng cổ, cây đa giếng nước',kenh:'cotich',buoi:['sang','chieu','dem'],ngoaiTroi:1,troi:1,lang:1,dx:200,thu:['me',.35,2.6,.25],cam:{y:1.45,z:-1.7,hor:1000},hat:{sang:['canh'],chieu:['canh'],dem:['dom']},den:[1.6,1.3,5.6],sang:{dem:1.6},quang:{dem:[[1.7,1.0,5.9,1.2,'255,180,90']]},
+KHO.lang_da={ten:'Làng cổ, cây đa giếng nước',kenh:'cotich',buoi:['sang','chieu','dem'],ngoaiTroi:1,troi:1,lang:1,dx:200,thu:['me',.35,2.6,.25],cam:{y:1.45,z:-1.7,hor:1000},hat:{sang:['canh'],chieu:['canh'],dem:['dom']},den:[1.6,1.3,5.6],sang:{dem:1.6},quang:{dem:[[1.7,1.0,5.9,1.2,'255,180,90']]},anh2d:'/am/canh/lang_da.jpg',anh2dFx:.47,
  dung(L,b){const T=b!=='sang';datNen(L,'#6f9e50',10,-2,16);L.mat([[-.7,.004,-2],[.9,.004,-2],[.55,.004,6],[.05,.004,6]],'#c9a877',13);
   // cây đa: nhiều thân, rễ phụ, tán lớn
   const x=-1.75,z=4.6;for(const[a,b_,r]of[[0,0,.38],[-.32,.15,.26],[.34,.1,.27],[.12,-.2,.22]]){L.ong([x+a*1.5,0,z+b_],[x+a*.8,1.3,z+b_*.6],r*1.25,r*.85,'#7a6252',3,12);L.ong([x+a*.8,1.28,z+b_*.6],[x+a*1.7,2.9,z+b_],r*.85,r*.55,'#7a6252',3,12);}const R=sr(6);for(let i=0;i<11;i++){const a=i*.571,r=.55+R()*.5;L.ong([x+Math.cos(a)*r*1.25,0,z+Math.sin(a)*r],[x+Math.cos(a)*r*.75,2.6,z+Math.sin(a)*r*.6],.045,.025,'#8a705c',3,6);}
