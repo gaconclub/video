@@ -701,13 +701,15 @@ function applyThumb(box, url) {
 }
 
 addEventListener('message', (e) => {
-  if (e.origin !== location.origin || !e.data) return;
+  const fromAm = e.source === $('bridgeAm').contentWindow;
+  const fromKt = e.source === $('bridgeKt').contentWindow;
+  if ((!fromAm && !fromKt) || e.origin !== location.origin || !e.data) return;
   const msg = e.data;
-  if (msg.t === 'am_ready') {
+  if (fromAm && msg.t === 'am_ready') {
     state.bridgeReady.am = true;
     $('bridgeAm').contentWindow.postMessage({ t: 'init' }, location.origin);
     pumpThumbs();
-  } else if (msg.t === 'am_cat') {
+  } else if (fromAm && msg.t === 'am_cat') {
     state.data.am = msg.data;
     state.bridgeWaiters.am.splice(0).forEach((fn) => fn());
     renderChrome();
@@ -721,11 +723,11 @@ addEventListener('message', (e) => {
     }
     thumbBusy = false;
     pumpThumbs();
-  } else if (msg.t === 'kt_ready') {
+  } else if (fromKt && msg.t === 'kt_ready') {
     state.bridgeReady.kt = true;
     $('bridgeKt').contentWindow.postMessage({ t: 'init' }, location.origin);
     pumpThumbs();
-  } else if (msg.t === 'kt_cat') {
+  } else if (fromKt && msg.t === 'kt_cat') {
     state.data.kt = msg.data;
     state.bridgeWaiters.kt.splice(0).forEach((fn) => fn());
     renderChrome();
@@ -733,9 +735,82 @@ addEventListener('message', (e) => {
   }
 });
 
-function startBridges() {
-  if ($('bridgeAm').getAttribute('src') === 'about:blank') $('bridgeAm').src = '/thu-vien/xem-am';
-  if ($('bridgeKt').getAttribute('src') === 'about:blank') $('bridgeKt').src = '/thu-vien/xem-kt';
+// Fallback reader for older Workers that do not expose /thu-vien/xem-am or /thu-vien/xem-kt
+function fallbackDocKho(pageUrl, kind) {
+  return new Promise((resolve) => {
+    const f = el('iframe', { src: pageUrl, hidden: true });
+    let tries = 0;
+    document.body.append(f);
+    const read = () => {
+      const d = f.contentDocument;
+      const k = d && d.getElementById('khoc');
+      const det = d && d.getElementById('kho');
+      if (det) det.open = true;
+      if (k && k.querySelector('button')) {
+        const groups = {};
+        let nhom = 'Khác';
+        const w = d.createTreeWalker(k, 5);
+        let x;
+        while ((x = w.nextNode())) {
+          if (x.nodeName === 'BUTTON') {
+            const ten = x.textContent.trim();
+            if (ten) (groups[nhom] = groups[nhom] || []).push({ id: slugify(ten) || ('m_' + Math.random().toString(36).slice(2, 6)), ten, nhom, k: '', lenh: ten });
+          } else if (x.nodeType === 3 && !x.parentElement.closest('button') && x.textContent.trim()) {
+            nhom = x.textContent.trim();
+          }
+        }
+        f.remove();
+        const pick = (re) => Object.entries(groups).filter(([g]) => re.test(g)).flatMap(([, L]) => L);
+        if (kind === 'am') {
+          resolve({
+            canh: pick(/CẢNH/i),
+            vai: pick(/NHÂN VẬT/i),
+            nghe: pick(/NGHỀ/i),
+            dovat: pick(/ĐỒ /i),
+            cuchi: pick(/CỬ CHỈ/i),
+            netmat: pick(/NÉT MẶT/i),
+          });
+        } else {
+          resolve({
+            nv: Object.entries(groups).filter(([g]) => !/BỐI CẢNH|ĐỒ VẬT|NÉT MẶT|CỬ CHỈ/i.test(g)).flatMap(([, L]) => L),
+            canh: pick(/BỐI CẢNH/i),
+            dovat: pick(/ĐỒ VẬT/i),
+            cuchi: pick(/CỬ CHỈ/i),
+            netmat: pick(/NÉT MẶT/i),
+          });
+        }
+      } else if (++tries > 35) {
+        f.remove();
+        resolve(null);
+      } else {
+        setTimeout(read, 300);
+      }
+    };
+    f.onload = read;
+  });
+}
+
+async function startBridges() {
+  const probeAndLoad = async (bridgeId, bridgeUrl, fallbackUrl, kind) => {
+    const fr = $(bridgeId);
+    if (fr.getAttribute('src') !== 'about:blank') return;
+    try {
+      const r = await fetch(bridgeUrl, { method: 'HEAD' });
+      if (r.ok || r.status === 405) {
+        fr.src = bridgeUrl;
+        return;
+      }
+    } catch { /* fall through */ }
+    const data = await fallbackDocKho(fallbackUrl, kind);
+    if (data) {
+      if (kind === 'am') state.data.am = data;
+      else state.data.kt = data;
+      renderChrome();
+      if (state.domain === 'overview' || (kind === 'am' ? AM_BRIDGE_SECTIONS : KT_BRIDGE_SECTIONS).has(activeSection())) renderMain();
+    }
+  };
+  probeAndLoad('bridgeAm', '/thu-vien/xem-am', '/anime', 'am');
+  probeAndLoad('bridgeKt', '/thu-vien/xem-kt', '/kich-tinh', 'kt');
 }
 
 // ---------- Data Loading ----------
@@ -743,45 +818,70 @@ async function loadAll(forceBridges = false) {
   state.loading = true;
   renderMain();
   try {
-    const [kcRes, ktNenRes, phRes, khoRes, tvRes] = await Promise.all([
+    const results = await Promise.allSettled([
       api('/api/kc/nen'),
       api('/api/kt/nen'),
       api('/api/ph/catalog'),
       api('/api/kho'),
       api('/api/thuvien/muc'),
     ]);
+    const [kcSet, ktNenSet, phSet, khoSet, tvSet] = results;
+    if (results.some((r) => r.status === 'rejected' && r.reason && r.reason.status === 401)) {
+      state.authed = false;
+      return;
+    }
     state.authed = true;
-    state.data.kcNen = kcRes.co.map((id) => {
-      const custom = (kcRes.them || []).find((x) => x.id === id);
-      return {
-        id,
-        section: 'kc_nen',
-        ten: custom ? custom.ten : id.replace(/_/g, ' '),
-        nhom: custom ? 'Tự thêm' : 'Có sẵn',
-        k: custom ? custom.k || '' : id.replace(/_/g, ' '),
-        am: custom ? custom.amb || 'phong' : 'phong',
-        lenh: 'CẢNH: ' + (custom ? custom.ten : id.replace(/_/g, ' ')),
-        anh: `/kc/nen/${id}.jpg?v=${custom ? Date.now() : 1}`,
-        tu_them: !!custom,
-      };
-    });
-    state.data.ktNen = ktNenRes.co.map((id) => {
-      const custom = (ktNenRes.them || []).find((x) => x.id === id);
-      return {
-        id,
-        section: 'kt_nen',
-        ten: custom ? custom.ten : id.replace(/_/g, ' '),
-        nhom: custom ? 'Tự thêm' : 'Kịch tính gốc',
-        k: custom ? custom.k || '' : id.replace(/_/g, ' '),
-        am: custom ? custom.amb || 'phong' : 'phong',
-        lenh: 'CẢNH: ' + (custom ? custom.ten : id.replace(/_/g, ' ')),
-        anh: `/kt/nen/${id}.jpg?v=${custom ? Date.now() : 1}`,
-        tu_them: !!custom,
-      };
-    });
-    state.data.phCatalog = phRes;
-    state.data.kho = { names: khoRes.names || [], meta: khoRes.meta || {} };
-    state.data.tv = { items: tvRes.items || [], overrides: tvRes.overrides || {} };
+    const failed = [];
+    if (kcSet.status === 'fulfilled') {
+      const kcRes = kcSet.value;
+      state.data.kcNen = (kcRes.co || []).map((id) => {
+        const custom = (kcRes.them || []).find((x) => x.id === id);
+        return {
+          id,
+          section: 'kc_nen',
+          ten: custom ? custom.ten : id.replace(/_/g, ' '),
+          nhom: custom ? 'Tự thêm' : 'Có sẵn',
+          k: custom ? custom.k || '' : id.replace(/_/g, ' '),
+          am: custom ? custom.amb || 'phong' : 'phong',
+          lenh: 'CẢNH: ' + (custom ? custom.ten : id.replace(/_/g, ' ')),
+          anh: `/kc/nen/${id}.jpg?v=${custom ? Date.now() : 1}`,
+          tu_them: !!custom,
+        };
+      });
+    } else failed.push('Bối cảnh người que');
+
+    if (ktNenSet.status === 'fulfilled') {
+      const ktNenRes = ktNenSet.value;
+      state.data.ktNen = (ktNenRes.co || []).map((id) => {
+        const custom = (ktNenRes.them || []).find((x) => x.id === id);
+        return {
+          id,
+          section: 'kt_nen',
+          ten: custom ? custom.ten : id.replace(/_/g, ' '),
+          nhom: custom ? 'Tự thêm' : 'Kịch tính gốc',
+          k: custom ? custom.k || '' : id.replace(/_/g, ' '),
+          am: custom ? custom.amb || 'phong' : 'phong',
+          lenh: 'CẢNH: ' + (custom ? custom.ten : id.replace(/_/g, ' ')),
+          anh: `/kt/nen/${id}.jpg?v=${custom ? Date.now() : 1}`,
+          tu_them: !!custom,
+        };
+      });
+    } else failed.push('Bối cảnh kịch tính');
+
+    if (phSet.status === 'fulfilled') state.data.phCatalog = phSet.value;
+    else failed.push('Phim hay');
+
+    if (khoSet.status === 'fulfilled') {
+      state.data.kho = { names: khoSet.value.names || [], meta: khoSet.value.meta || {} };
+    } else failed.push('Kho Vẽ tay');
+
+    if (tvSet.status === 'fulfilled') {
+      state.data.tv = { items: tvSet.value.items || [], overrides: tvSet.value.overrides || {} };
+    }
+
+    if (failed.length) {
+      toast('Chưa tải được: ' + failed.join(', ') + '. Hãy cập nhật máy chủ (worker.js) lên GitHub/Cloudflare.', true);
+    }
     if (forceBridges || !state.data.am || !state.data.kt) startBridges();
   } catch (err) {
     if (err.status === 401) {

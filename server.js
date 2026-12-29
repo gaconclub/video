@@ -1352,7 +1352,7 @@ app.post('/api/thuvien/muc-xoa', (req, res) => {
 });
 
 app.get('/api/thuvien/anh/:key', (req, res) => {
-  const key = String(req.params.key || '');
+  const key = String(req.params.key || '').replace(/\.(png|jpg|webp)$/i, '');
   if (!/^[a-z0-9_-]{1,120}$/i.test(key)) return res.status(404).send('Không có');
   const rec = mem.thuVienImages.get(key);
   if (!rec) return res.status(404).send('Không có');

@@ -52,6 +52,37 @@ function b64utf8(s) {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 }
+function decodeGhJson(j, fallback) {
+  if (!j || !j.content) return fallback;
+  try {
+    const txt = new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\n/g, '')), c => c.charCodeAt(0)));
+    return JSON.parse(txt);
+  } catch { return fallback; }
+}
+function checkOrigin(req) {
+  const origin = req.headers.get('origin');
+  if (!origin) return true;
+  try { return new URL(origin).host.toLowerCase() === new URL(req.url).host.toLowerCase(); } catch { return false; }
+}
+function parseSafeImageDataUrl(raw) {
+  const m = String(raw || '').match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) return { error: 'Ảnh phải là PNG, JPG hoặc WebP.' };
+  const ct = m[1], b64 = m[2];
+  if (b64.length < 100 || b64.length > 8_000_000) return { error: 'Ảnh trống hoặc quá lớn (tối đa khoảng 6 MB).' };
+  let head = '';
+  try { head = atob(b64.slice(0, 20)); } catch { return { error: 'Dữ liệu ảnh không hợp lệ.' }; }
+  const isPng = ct === 'image/png' && head.startsWith('\x89PNG');
+  const isJpg = ct === 'image/jpeg' && head.startsWith('\xff\xd8\xff');
+  const isWebp = ct === 'image/webp' && head.slice(0, 4) === 'RIFF' && head.slice(8, 12) === 'WEBP';
+  if (!isPng && !isJpg && !isWebp) return { error: 'Nội dung tệp ảnh không hợp lệ.' };
+  return { b64, ct, ext: ct === 'image/png' ? 'png' : ct === 'image/webp' ? 'webp' : 'jpg' };
+}
+const TV_SECTIONS = new Set([
+  'am_canh', 'am_vai', 'am_cuchi', 'am_netmat', 'am_dovat',
+  'kt_nv', 'kt_canh', 'kt_dovat', 'kt_cuchi', 'kt_netmat',
+  'ph_nv', 'ph_canh',
+]);
+const TV_META_PATH = 'thu_vien/muc.json';
 // AI miễn phí của Cloudflare: thử lần lượt từng mô hình, chỉ nhận câu trả lời đúng dạng
 async function goiAI(env, lenh, dung) {
   let loi = '';
@@ -303,7 +334,7 @@ export default {
     if (p === '/' || p === '/index.html') {
       return trang(PAGE);
     }
-    if (p === '/thu-vien') return new Response(TV_PAGE.replace('</body>', () => CHUNG + '</body>'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+    if (p === '/thu-vien' || p === '/thu-vien/') return new Response(TV_PAGE.replace('</body>', () => CHUNG + '</body>'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
     if (p === '/phim-hay' || p === '/phim-hay/') {
       return trang(PH_PAGE);
     }
@@ -508,6 +539,47 @@ export default {
         const r = await rawFile(env, `${kt[1] ? 'ke_chuyen' : 'tong_tai'}/nen/${kt[2]}`);
         if (!r.ok) return new Response('Không có', { status: 404 });
         return new Response(r.body, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=604800' } });
+      }
+      if (p === '/api/kt/nen' && req.method === 'GET') {
+        const ds = await ghJson(env, '/contents/tong_tai/nen') || [];
+        const r = await rawFile(env, 'tong_tai/nen/_them.json');
+        const them = r.ok ? await r.json().catch(() => []) : [];
+        return json({ co: ds.filter(f => /\.jpg$/.test(f.name)).map(f => f.name.slice(0, -4)).sort(), them: Array.isArray(them) ? them : [] });
+      }
+      if (p === '/api/kt/nen' && req.method === 'POST') {
+        if (!checkOrigin(req)) return err('Nguồn yêu cầu không hợp lệ.', 403);
+        const b = await req.json();
+        const id = String(b.id || '');
+        if (!/^[a-z0-9_]{2,40}$/.test(id)) return err('Mã bối cảnh không hợp lệ.');
+        const b64 = String(b.b64 || '').replace(/^data:image\/jpeg;base64,/, '');
+        if (b64.length < 2000 || b64.length > 9e6 || !/^\/9j\//.test(b64)) return err('Ảnh không đúng dạng JPG hoặc quá nặng.');
+        if (b.moi) {
+          const ten = String(b.moi.ten || '').trim().slice(0, 60);
+          const tu = String(b.moi.k || '').trim().slice(0, 200);
+          const amb = String(b.moi.amb || 'phong').replace(/[^a-z]/g, '').slice(0, 20) || 'phong';
+          if (ten.length < 2) return err('Tên bối cảnh quá ngắn.');
+          const cu = await ghJson(env, '/contents/tong_tai/nen/_them.json');
+          const ds = decodeGhJson(cu, []);
+          const next = [...(Array.isArray(ds) ? ds : []).filter(x => x.id !== id), { id, ten, k: tu, amb }];
+          const r = await gh(env, '/contents/tong_tai/nen/_them.json', { method: 'PUT', body: JSON.stringify({ message: `Nền kịch tính: thêm ${ten}`, content: b64utf8(JSON.stringify(next, null, 1)), sha: cu && cu.sha || undefined }) });
+          if (!r.ok) return err('Không lưu được tên bối cảnh: ' + r.status, 502);
+        }
+        const old = await ghJson(env, `/contents/tong_tai/nen/${id}.jpg`);
+        const r = await gh(env, `/contents/tong_tai/nen/${id}.jpg`, { method: 'PUT', body: JSON.stringify({ message: `Nền kịch tính: ${old ? 'thay' : 'thêm'} ${id}`, content: b64, sha: old && old.sha || undefined }) });
+        if (!r.ok) return err('Không lưu được ảnh: ' + r.status, 502);
+        return json({ ok: true, id });
+      }
+      if (p === '/api/kt/nen-xoa' && req.method === 'POST') {
+        if (!checkOrigin(req)) return err('Nguồn yêu cầu không hợp lệ.', 403);
+        const id = String((await req.json()).id || '');
+        const cu = await ghJson(env, '/contents/tong_tai/nen/_them.json');
+        const ds = decodeGhJson(cu, []);
+        if (!/^[a-z0-9_]{2,40}$/.test(id) || !Array.isArray(ds) || !ds.some(x => x.id === id)) return err('Chỉ xoá được bối cảnh tự thêm.');
+        const r = await gh(env, '/contents/tong_tai/nen/_them.json', { method: 'PUT', body: JSON.stringify({ message: `Nền kịch tính: xoá ${id}`, content: b64utf8(JSON.stringify(ds.filter(x => x.id !== id), null, 1)), sha: cu.sha }) });
+        if (!r.ok) return err('Không xoá được: ' + r.status, 502);
+        const anh = await ghJson(env, `/contents/tong_tai/nen/${id}.jpg`);
+        if (anh) await gh(env, `/contents/tong_tai/nen/${id}.jpg`, { method: 'DELETE', body: JSON.stringify({ message: `Nền kịch tính: xoá ảnh ${id}`, sha: anh.sha }) });
+        return json({ ok: true });
       }
       if (p === '/api/kt/tao' && req.method === 'POST') {
         const d = await req.json(), script = String(d.script || '');
@@ -731,11 +803,205 @@ export default {
         KHO_MEMO = null;
         return json({ ok: true });
       }
+      if (p === '/api/kho-sua' && req.method === 'POST') {
+        if (!checkOrigin(req)) return err('Nguồn yêu cầu không hợp lệ.', 403);
+        const b = await req.json();
+        const nm = String(b.name || '').trim();
+        if (!/^[a-z0-9_]{1,80}$/.test(nm)) return err('Mã hình không hợp lệ.');
+        const ten = String(b.ten || '').trim().slice(0, 80);
+        if (ten.length < 2) return err('Tên hình cần ít nhất 2 ký tự.');
+        const tu_khoa = (Array.isArray(b.tu_khoa) ? b.tu_khoa : String(b.tu_khoa || '').split(','))
+          .map(x => String(x || '').trim().slice(0, 40)).filter(Boolean).slice(0, 16);
+        const mj = await ghJson(env, '/contents/engine/assets/kho/_tu_khoa.json');
+        const meta = decodeGhJson(mj, {});
+        meta[nm] = { ...(meta[nm] || {}), ten, tu_khoa, da_sua: 1 };
+        const rm = await gh(env, '/contents/engine/assets/kho/_tu_khoa.json', {
+          method: 'PUT',
+          body: JSON.stringify({ message: `Kho: sửa ${nm}`, content: b64utf8(JSON.stringify(meta, null, 1)), sha: mj && mj.sha || undefined }),
+        });
+        if (!rm.ok) return err('Không lưu được thông tin hình: ' + rm.status, 502);
+        if (b.anh) {
+          const parsed = parseSafeImageDataUrl(b.anh);
+          if (parsed.error) return err(parsed.error);
+          const old = await ghJson(env, `/contents/engine/assets/kho/${nm}.png`);
+          const ri = await gh(env, `/contents/engine/assets/kho/${nm}.png`, {
+            method: 'PUT',
+            body: JSON.stringify({ message: `Kho: thay ảnh ${nm}`, content: parsed.b64, sha: old && old.sha || undefined }),
+          });
+          if (!ri.ok) return err('Không lưu được ảnh mới: ' + ri.status, 502);
+        }
+        KHO_MEMO = null;
+        return json({ ok: true, name: nm, meta: meta[nm] });
+      }
       m = p.match(/^\/img\/kho\/([a-z0-9_]+)\.png$/);
       if (m) {
         const r = await rawFile(env, `engine/assets/kho/${m[1]}.png`);
         if (!r.ok) return new Response('Không có hình', { status: 404 });
         return new Response(r.body, { headers: { 'content-type': 'image/png', 'cache-control': 'private, max-age=604800' } });
+      }
+      // ---------- THƯ VIỆN UNIFIED CRUD & CANVAS BRIDGE ----------
+      if (p === '/api/thuvien/muc' && req.method === 'GET') {
+        const r = await rawFile(env, TV_META_PATH);
+        if (!r.ok) return json({ items: [], overrides: {} });
+        const d = await r.json().catch(() => ({}));
+        return json({ items: Array.isArray(d.items) ? d.items : [], overrides: d.overrides && typeof d.overrides === 'object' ? d.overrides : {} });
+      }
+      if (p === '/api/thuvien/muc' && req.method === 'POST') {
+        if (!checkOrigin(req)) return err('Nguồn yêu cầu không hợp lệ.', 403);
+        const b = await req.json();
+        const section = String(b.section || '');
+        if (!TV_SECTIONS.has(section)) return err('Phân mục không hợp lệ.');
+        const rawId = String(b.id || '').trim() || `tv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+        if (!/^[a-z0-9_:-]{1,80}$/i.test(rawId)) return err('Mã mục không hợp lệ.');
+        const ten = String(b.ten || '').trim().slice(0, 80);
+        if (ten.length < 1) return err('Tên mục không được để trống.');
+        const entry = {
+          id: rawId, section, ten,
+          nhom: String(b.nhom || '').trim().slice(0, 48),
+          k: String(b.k || '').trim().slice(0, 240),
+          lenh: String(b.lenh || '').trim().slice(0, 180),
+          am: String(b.am || '').trim().slice(0, 40),
+          giong: String(b.giong || '').trim().slice(0, 40),
+          ghichu: String(b.ghichu || '').trim().slice(0, 500),
+          updatedAt: new Date().toISOString(),
+        };
+        let anhUrl = '';
+        if (b.anh) {
+          const parsed = parseSafeImageDataUrl(b.anh);
+          if (parsed.error) return err(parsed.error);
+          const imgKey = `${section}_${rawId.replace(/[^a-z0-9_-]/gi, '_')}.${parsed.ext}`;
+          const imgPath = `thu_vien/anh/${imgKey}`;
+          const oldImg = await ghJson(env, `/contents/${imgPath}`);
+          const ri = await gh(env, `/contents/${imgPath}`, { method: 'PUT', body: JSON.stringify({ message: `Thư viện: ảnh ${section}/${rawId}`, content: parsed.b64, sha: oldImg && oldImg.sha || undefined }) });
+          if (!ri.ok) return err('Không lưu được ảnh: ' + ri.status, 502);
+          anhUrl = `/api/thuvien/anh/${encodeURIComponent(imgKey)}?t=${Date.now()}`;
+        }
+        const cur = await ghJson(env, `/contents/${TV_META_PATH}`);
+        const data = decodeGhJson(cur, { items: [], overrides: {} });
+        const items = Array.isArray(data.items) ? data.items : [];
+        const overrides = data.overrides && typeof data.overrides === 'object' ? data.overrides : {};
+        let result;
+        if (b.la_moi) {
+          const idx = items.findIndex(x => x.section === section && x.id === rawId);
+          const saved = { ...entry, anh: anhUrl || (idx >= 0 ? items[idx].anh || '' : ''), tu_them: true };
+          if (idx >= 0) items[idx] = saved; else items.push(saved);
+          result = { ok: true, item: saved, mode: 'custom' };
+        } else {
+          const key = `${section}:${rawId}`;
+          const prevOv = overrides[key] || {};
+          overrides[key] = { ...entry, anh: anhUrl || prevOv.anh || '' };
+          result = { ok: true, override: overrides[key], mode: 'override' };
+        }
+        const r = await gh(env, `/contents/${TV_META_PATH}`, {
+          method: 'PUT',
+          body: JSON.stringify({ message: `Thư viện: cập nhật ${section}/${rawId}`, content: b64utf8(JSON.stringify({ items, overrides }, null, 1)), sha: cur && cur.sha || undefined }),
+        });
+        if (!r.ok) return err('Không lưu được mục thư viện: ' + r.status, 502);
+        return json(result);
+      }
+      if (p === '/api/thuvien/muc-xoa' && req.method === 'POST') {
+        if (!checkOrigin(req)) return err('Nguồn yêu cầu không hợp lệ.', 403);
+        const b = await req.json();
+        const section = String(b.section || '');
+        const id = String(b.id || '').trim();
+        if (!TV_SECTIONS.has(section) || !/^[a-z0-9_:-]{1,80}$/i.test(id)) return err('Yêu cầu xoá không hợp lệ.');
+        const cur = await ghJson(env, `/contents/${TV_META_PATH}`);
+        if (!cur) return json({ ok: true, removedCustom: false });
+        const data = decodeGhJson(cur, { items: [], overrides: {} });
+        const items = Array.isArray(data.items) ? data.items : [];
+        const overrides = data.overrides && typeof data.overrides === 'object' ? data.overrides : {};
+        const key = `${section}:${id}`;
+        delete overrides[key];
+        const nextItems = items.filter(x => !(x.section === section && x.id === id));
+        const r = await gh(env, `/contents/${TV_META_PATH}`, {
+          method: 'PUT',
+          body: JSON.stringify({ message: `Thư viện: xoá ${section}/${id}`, content: b64utf8(JSON.stringify({ items: nextItems, overrides }, null, 1)), sha: cur.sha }),
+        });
+        if (!r.ok) return err('Không xoá được: ' + r.status, 502);
+        return json({ ok: true, removedCustom: nextItems.length !== items.length });
+      }
+      m = p.match(/^\/api\/thuvien\/anh\/([a-z0-9_-]{1,120}\.(png|jpg|webp))$/i);
+      if (m) {
+        const r = await rawFile(env, `thu_vien/anh/${m[1]}`);
+        if (!r.ok) return new Response('Không có', { status: 404 });
+        const ct = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }[m[2].toLowerCase()];
+        return new Response(r.body, { headers: { 'content-type': ct, 'cache-control': 'private, max-age=60' } });
+      }
+      if (p === '/thu-vien/xem-am') {
+        return new Response(`<!doctype html><html lang="vi"><meta charset="utf-8"><body style="margin:0;background:#fff">
+<script src="/am/nguoi3d.js"></script><script src="/am/mat.js"></script><script src="/am/canh.js"></script><script src="/am/phong.js"></script><script src="/am/phongtro.js"></script><script src="/am/nha.js"></script><script src="/am/dien.js"></script><script src="/am/vai.js"></script><script src="/am/quanmi.js"></script><script src="/am/do_vat.js"></script><script src="/am/kho.js"></script><script src="/am/canh_duhoc.js"></script><script src="/am/canh_cotich.js"></script><script src="/am/canh_cu.js"></script><script src="/am/canh_them.js"></script><script src="/am/cam_tay.js"></script><script src="/am/khuon.js"></script><script src="/am/cam_tay2.js"></script><script src="/am/canh_khuon.js"></script><script src="/am/hinh_do.js"></script><script src="/am/dien_vien.js"></script><script src="/am/may.js"></script><script src="/am/ghep_vai.js"></script><script src="/am/ve_them.js"></script>
+<script>(()=>{
+const COT=/^(trai_ngheo|co_tam|co_cam|di_ghe|but|vua|hoang_hau|hoang_tu|cong_chua|linh|phu_ong|me_ngheo|yeu_quai)$/;
+const slug=s=>String(s||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,55)||'muc';
+const getCatalog=()=>({
+  canh:Object.entries(KHO||{}).filter(([,v])=>v&&!v.tu&&v.ten).map(([id,v])=>({id:slug(id),rawId:id,ten:v.ten,nhom:v.kenh==='cotich'?'Cảnh cổ tích':'Cảnh du học',k:v.b||'',am:v.b||'',lenh:'CẢNH: '+v.ten})),
+  vai:Object.entries(VAI||{}).filter(([,v])=>v&&v.ten&&!v.tu).map(([id,v])=>({id:slug(v.id||id),rawId:v.id||id,ten:v.ten,nhom:COT.test(v.id||id)?'Cổ tích':'Hiện đại / Du học',k:'',lenh:'VAI: '+v.ten+' = '+v.ten})),
+  nghe:Object.entries(typeof NGHE!=='undefined'?NGHE:{}).map(([ten,mota])=>({id:'nghe_'+slug(ten),rawId:ten,ten,nhom:'Nghề nghiệp / kiểu người',k:String(mota||''),lenh:'VAI: Tên = '+ten})),
+  dovat:Object.entries(typeof VAT!=='undefined'?VAT:{}).filter(([,v])=>v&&!v.tu&&v.ten).map(([id,v])=>({id:slug(id),rawId:id,ten:v.ten,nhom:v.cam==='dat'?'Đồ đặt trong cảnh':'Đồ cầm tay',k:(v.goi||[]).join(', '),lenh:v.cam==='dat'?'ĐẶT: '+v.ten:'cầm '+v.ten})),
+  cuchi:Object.keys(typeof CUCHI!=='undefined'?CUCHI:{}).map(id=>({id:'cc_'+slug(id),rawId:id,ten:id,nhom:id==='nói'||id==='đi vào'?'Tự động':'Cử chỉ diễn xuất',k:(typeof CU_KHAC!=='undefined'&&CU_KHAC[id]?CU_KHAC[id].join(', '):''),lenh:'[Tên: '+id+']'})),
+  netmat:(typeof NET!=='undefined'?NET:[]).map(([ma,ds])=>({id:'nm_'+slug(ma),rawId:ma,ten:ds[0]||ma,nhom:'Nét mặt',k:ds.join(', '),lenh:ds[0]||ma}))
+});
+const cache=new Map();
+const send=(m)=>parent.postMessage(m,location.origin);
+addEventListener('message',(e)=>{
+  if(e.source!==parent||e.origin!==location.origin||!e.data)return;
+  if(e.data.t==='init'){send({t:'am_cat',data:getCatalog()});return;}
+  if(e.data.t==='thumb'){
+    const{key,kind,id}=e.data;
+    if(cache.has(key)){send({t:'am_thumb',key,url:cache.get(key)});return;}
+    try{
+      let url='';
+      if(kind==='vai'&&typeof anhVai==='function'){url=anhVai(id,240,320).toDataURL('image/jpeg',.82);}
+      else if(kind==='do'&&typeof anhVat==='function'){url=anhVat(id,220).toDataURL('image/png');}
+      else if(kind==='canh'&&typeof xemCanh==='function'){xemCanh(id,undefined,1,0);const n=document.createElement('canvas');n.width=240;n.height=360;n.getContext('2d').drawImage(C,0,0,240,360);url=n.toDataURL('image/jpeg',.82);}
+      if(url)cache.set(key,url);
+      send({t:'am_thumb',key,url});
+    }catch{send({t:'am_thumb',key,url:''});}
+  }
+});
+send({t:'am_ready'});
+})();</script></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+      }
+      if (p === '/thu-vien/xem-kt') {
+        return new Response(`<!doctype html><html lang="vi"><meta charset="utf-8"><body style="margin:0;background:#fff">
+<canvas id="c" width="1080" height="1920" hidden></canvas>
+<script src="/am/hinh_chung.js"></script><script src="/am/may_ve.js"></script><script src="/kt/nhan_vat.js"></script><script src="/kt/kho.js"></script><script src="/kt/do_vat.js"></script><script src="/kt/ghep.js"></script><script src="/kt/may.js?v=2"></script>
+<script>(()=>{
+const slug=s=>String(s||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,55)||'muc';
+const getCatalog=()=>({
+  nv:(typeof KHO!=='undefined'?KHO:[]).flatMap(([nhom,L])=>L.map(([ma,ten,,e])=>({id:slug(ma),rawId:ma,ten,nhom,k:'',giong:(typeof GIONG!=='undefined'&&GIONG[ma])||'',e:e||'n',lenh:'VAI: '+ten+' = '+ten}))),
+  canh:Object.entries(typeof NOI!=='undefined'?NOI:{}).map(([ma,ds])=>({id:ma.replace('/','__'),rawId:ma,ten:ds[0]||ma,nhom:ma.startsWith('cu/')?'Dùng chung (Người que)':'Kịch tính gốc',k:ds.join(', '),am:(typeof TIENG!=='undefined'&&TIENG[ma])||'phong',src:typeof DUONG==='function'?DUONG(ma):'',lenh:'CẢNH: '+(ds[0]||ma)})),
+  dovat:(typeof TEN_DO!=='undefined'?TEN_DO:[]).map(ten=>({id:'do_'+slug(ten),rawId:ten,ten,nhom:'Đồ vật',k:(typeof DO_KHAC!=='undefined'&&DO_KHAC[ten]?DO_KHAC[ten].join(', '):''),lenh:'HÌNH: '+ten})),
+  cuchi:Object.keys(typeof CU!=='undefined'?CU:{}).map(id=>({id:'cc_'+slug(id),rawId:id,ten:id,nhom:'Cử chỉ',k:'',lenh:'('+id+')'})),
+  netmat:(typeof MAT!=='undefined'?MAT:[]).map(([ma,ds])=>({id:'nm_'+slug(ma),rawId:ma,ten:ds[0]||ma,nhom:'Nét mặt',k:ds.join(', '),lenh:ds[0]||ma}))
+});
+const cv=document.createElement('canvas');cv.width=220;cv.height=220;const g=cv.getContext('2d');
+const cache=new Map();
+const send=(m)=>parent.postMessage(m,location.origin);
+addEventListener('message',(e)=>{
+  if(e.source!==parent||e.origin!==location.origin||!e.data)return;
+  if(e.data.t==='init'){send({t:'kt_cat',data:getCatalog()});return;}
+  if(e.data.t==='thumb'){
+    const{key,kind,id,e:ex}=e.data;
+    if(cache.has(key)){send({t:'kt_thumb',key,url:cache.get(key)});return;}
+    try{
+      let url='';
+      g.clearRect(0,0,220,220);
+      if(kind==='nv'&&typeof AI!=='undefined'&&AI[id]&&typeof nguoi==='function'){
+        const z=.7/(AI[id].be||AI[id].to||1);
+        nguoi(g,id,{x:110,y:118+326*.7,s:z*.86,e:ex||AI[id].e||'n',t:1,bay:1});
+        url=cv.toDataURL('image/png');
+      }else if(kind==='do'&&typeof DO!=='undefined'&&DO[id]){
+        g.save();g.translate(110,112);g.scale(.4,.4);DO[id](g,'',1);g.restore();
+        url=cv.toDataURL('image/png');
+      }
+      if(url)cache.set(key,url);
+      send({t:'kt_thumb',key,url});
+    }catch{send({t:'kt_thumb',key,url:''});}
+  }
+});
+send({t:'kt_ready'});
+})();</script></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
       }
       if (p === '/api/giong' && req.method === 'GET') {
         const [rels, dir] = await Promise.all([ghJson(env, '/releases?per_page=100'), ghJson(env, '/contents/engine/assets/giong')]);
