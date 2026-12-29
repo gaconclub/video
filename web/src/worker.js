@@ -400,7 +400,7 @@ const trang = h => new Response(
   injectChungTop(h).replace(/(<\/body>\s*)?<\/html>\s*$/, () => SUA_CANH + '</body></html>'),
   { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } }
 );
-const AM_HTML = AM_PAGE.replace(AM_SCRIPT_RE, '<script src="/am/all.js?v=5"></script>');
+const AM_HTML = AM_PAGE.replace(AM_SCRIPT_RE, '<script src="/am/all.js?v=6"></script>');
 const KT_HTML = KT_PAGE.replace(KT_SCRIPT_RE, '<script src="/kt/all.js?v=1"></script>');
 export default {
   async fetch(req, env, ctx) {
@@ -546,7 +546,7 @@ export default {
       // ---------- PHIM ANIME (vẽ bằng code) ----------
       if (p === '/am/all.js') {
         return cachedStatic(
-          ctx, 'am-bundle-v5', 'text/javascript; charset=utf-8', 1800,
+          ctx, 'am-bundle-v6', 'text/javascript; charset=utf-8', 1800,
           'private, max-age=3600, stale-while-revalidate=86400',
           () => buildBundleResponse(env, AM_SCRIPT_FILES.map((n) => `anime/${n}.js`))
         );
@@ -1036,7 +1036,7 @@ export default {
       }
       if (p === '/thu-vien/xem-am') {
         return new Response(`<!doctype html><html lang="vi"><meta charset="utf-8"><body style="margin:0;background:#fff">
-<script src="/am/all.js?v=5"></script>
+<script src="/am/all.js?v=6"></script>
 <script>(()=>{
 const COT=/^(trai_ngheo|co_tam|co_cam|di_ghe|but|vua|hoang_hau|hoang_tu|cong_chua|linh|phu_ong|me_ngheo|yeu_quai|bom)$/;
 const slug=s=>String(s||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,55)||'muc';

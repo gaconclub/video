@@ -678,7 +678,7 @@ const state = {
 // Lightweight catalog cache in sessionStorage (text-only, ~20 KB) so Overview counts appear instantly with 0 iframes
 function readCachedCat(kind) {
   try {
-    const raw = sessionStorage.getItem('tv_cat_v6_' + kind);
+    const raw = sessionStorage.getItem('tv_cat_v7_' + kind);
     if (!raw) return null;
     const obj = JSON.parse(raw);
     return obj && typeof obj === 'object' ? obj : null;
@@ -686,7 +686,7 @@ function readCachedCat(kind) {
 }
 function saveCachedCat(kind, data) {
   try {
-    if (data && typeof data === 'object') sessionStorage.setItem('tv_cat_v6_' + kind, JSON.stringify(data));
+    if (data && typeof data === 'object') sessionStorage.setItem('tv_cat_v7_' + kind, JSON.stringify(data));
   } catch {}
 }
 state.data.am = readCachedCat('am');

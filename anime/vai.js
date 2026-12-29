@@ -46,13 +46,46 @@ V('bom','Bờm',['bờm','thằng bờm','bé bờm','cậu bé bờm','bom'],{t
 }
 // ---------- NHÂN VẬT ẢNH 2D TÁCH NỀN (giống sát ảnh tham chiếu) ----------
 const _ANH2D={};
+const _ANH2D_P={};
 let _C2D_TMP=null;
-function taiAnh2d(url){if(!url||typeof Image!=='function')return null;if(_ANH2D[url])return _ANH2D[url];const im=new Image();im.referrerPolicy='no-referrer';im.decoding='async';im.src=url;_ANH2D[url]=im;return im;}
+function urlAnh2d(u){
+ if(!u||typeof u!=='string')return u;
+ if(typeof window!=='undefined'&&window._ANH2D_URL&&window._ANH2D_URL[u])return window._ANH2D_URL[u];
+ if(typeof location!=='undefined'&&location.protocol==='file:'&&u.startsWith('/am/nv/'))return u.slice(4);
+ return u;
+}
+function taiAnh2d(url){
+ if(!url||typeof Image!=='function')return null;
+ if(_ANH2D[url])return _ANH2D[url];
+ const im=new Image();
+ const src=urlAnh2d(url);
+ if(!src.startsWith('data:'))im.referrerPolicy='no-referrer';
+ im.decoding='async';
+ _ANH2D_P[url]=new Promise(res=>{
+  const done=()=>{res(im);};
+  if(typeof im.addEventListener==='function'){im.addEventListener('load',done,{once:true});im.addEventListener('error',done,{once:true});}
+  else{im.onload=done;im.onerror=done;}
+ });
+ im.src=src;
+ _ANH2D[url]=im;
+ return im;
+}
+function choAnh2d(ms=8000){
+ if(typeof Image!=='function')return Promise.resolve();
+ const list=[];
+ for(const v of Object.values(VAI))if(v&&v.anh2d)for(const u of Object.values(v.anh2d))if(typeof u==='string'){taiAnh2d(u);if(_ANH2D_P[u])list.push(_ANH2D_P[u]);}
+ if(!list.length)return Promise.resolve();
+ return Promise.race([
+  Promise.all(list).then(()=>Promise.all(Object.values(_ANH2D).map(im=>im&&im.complete&&im.naturalWidth&&typeof im.decode==='function'?im.decode().catch(()=>{}):null))),
+  new Promise(r=>setTimeout(r,ms))
+ ]);
+}
 function chonAnh2d(k,e,noiMo,t){const a=k&&k.anh2d;if(!a)return null;if(noiMo>.08&&a.noi)return(Math.sin(t*10)>-.35?a.noi:(e==='cuoi'||e==='mung'?a.cuoi||a.dung:a.dung));if((e==='cuoi'||e==='mung')&&a.cuoi)return a.cuoi;if((e==='buon'||e==='khoc'||e==='gian'||e==='ngac')&&a.buon)return a.buon;return a.dung||a.noi||a.cuoi||a.buon||null;}
 function veAnh2d(g,cam,n,B,t,o={}){
  const k=VAI[n.vai];if(!k||!k.anh2d)return false;
  const url=chonAnh2d(k,n.bieuCam||'n',n.noiMo||0,t||0);
- const im=taiAnh2d(url)||taiAnh2d(k.anh2d.dung);
+ let im=taiAnh2d(url);
+ if(!im||!im.complete||!im.naturalWidth)im=taiAnh2d(k.anh2d.dung);
  if(!im||!im.complete||!im.naturalWidth)return false;
  const vt=n.d&&n.d.vt||[0,0,3];
  const pChan=pj(cam,[vt[0],vt[1]||0,vt[2]]),pDau=pj(cam,[vt[0],(vt[1]||0)+(k.anh2d.cao||1.26),vt[2]]);

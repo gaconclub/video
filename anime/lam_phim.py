@@ -10,6 +10,14 @@ O = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(
 from playwright.sync_api import sync_playwright
 FF = os.environ.get('FFMPEG', 'ffmpeg'); FPS = 24; KHUC = float(os.environ.get('GIAY_KHUC', '6'))
 log = lambda *a: print(*a, flush=True)
+def nap_anh2d():
+    m = {}
+    nv = os.path.join(O, 'nv')
+    if os.path.isdir(nv):
+        for fn in sorted(glob.glob(os.path.join(nv, '*', '*.png'))):
+            rel = os.path.relpath(fn, nv).replace(os.sep, '/')
+            m[f'/am/nv/{rel}'] = 'data:image/png;base64,' + base64.b64encode(open(fn, 'rb').read()).decode('ascii')
+    return m
 def mo(p):
     a = ['--ignore-gpu-blocklist', '--allow-file-access-from-files', '--force-color-profile=srgb']; mt = dict(os.environ); mesa = glob.glob('/usr/share/vulkan/icd.d/lvp_icd*.json')
     if os.environ.get('BO_VE') == 'egl': a += ['--use-angle=gl-egl', '--disable-accelerated-2d-canvas']; mt['LIBGL_ALWAYS_SOFTWARE'] = '1'
@@ -17,7 +25,15 @@ def mo(p):
     else: a += ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
     try: b = p.chromium.launch(args=a, env=mt)
     except Exception: b = p.chromium.launch(args=a, env=mt, channel='chrome')
-    pg = b.new_page(); pg.set_default_timeout(0); loi = []; pg.on('pageerror', lambda e: loi.append(str(e))); pg.goto(f'file://{O}/phim.html'); pg.evaluate('san()'); return b, pg, loi
+    pg = b.new_page(); pg.set_default_timeout(0); loi = []; pg.on('pageerror', lambda e: loi.append(str(e)))
+    anh_map = nap_anh2d()
+    if anh_map: pg.add_init_script('window._ANH2D_URL = ' + json.dumps(anh_map) + ';')
+    pg.goto(f'file://{O}/phim.html'); pg.evaluate('san()')
+    try:
+        st = pg.evaluate("()=>typeof _ANH2D==='object'?Object.entries(_ANH2D).map(([u,im])=>[u,!!(im&&im.naturalWidth)]):[]")
+        if st: log('Anh 2D:', st)
+    except Exception: pass
+    return b, pg, loi
 DOC = "([s,o])=>{window.kb=docKB(s,o);return{ten:kb.ten,kieu:kb.kieu,nhac:kb.nhac,loi:kb.loi,bao:kb.bao,bai:kb.bai,canh:kb.canh.length}}"
 def tuy(job): return {'kieu': job.get('che', ''), 'giongKe': job.get('giong_ke') or None}
 def nhanh(x, k, sr): return np.frombuffer(subprocess.run([FF, '-v', 'error', '-f', 'f32le', '-ar', str(sr), '-ac', '1', '-i', '-', '-af', f'atempo={k}', '-f', 'f32le', '-'], input=x.astype(np.float32).tobytes(), capture_output=True).stdout, np.float32).copy()

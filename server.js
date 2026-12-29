@@ -66,7 +66,7 @@ const KT_SCRIPT_FILES = [
 ];
 const AM_SCRIPT_RE = /<script src=\/am\/nguoi3d\.js><\/script>[\s\S]*?<script src=\/am\/ve_them\.js><\/script>/;
 const KT_SCRIPT_RE = /<script src=\/am\/hinh_chung\.js><\/script>[\s\S]*?<script src="\/kt\/may\.js\?v=2"><\/script>/;
-const AM_HTML = AM_PAGE.replace(AM_SCRIPT_RE, '<script src="/am/all.js?v=5"></script>');
+const AM_HTML = AM_PAGE.replace(AM_SCRIPT_RE, '<script src="/am/all.js?v=6"></script>');
 const KT_HTML = KT_PAGE.replace(KT_SCRIPT_RE, '<script src="/kt/all.js?v=1"></script>');
 const bundleMemo = new Map();
 async function sendLocalBundle(res, key, relPaths) {
@@ -1417,7 +1417,7 @@ app.get('/thu-vien/xem-am', (_req, res) => {
   res.setHeader('content-type', 'text/html; charset=utf-8');
   res.setHeader('cache-control', 'no-store');
   res.send(`<!doctype html><html lang="vi"><meta charset="utf-8"><body style="margin:0;background:#fff">
-<script src="/am/all.js?v=5"></script>
+<script src="/am/all.js?v=6"></script>
 <script>(()=>{
 const COT=/^(trai_ngheo|co_tam|co_cam|di_ghe|but|vua|hoang_hau|hoang_tu|cong_chua|linh|phu_ong|me_ngheo|yeu_quai|bom)$/;
 const slug=s=>String(s||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,55)||'muc';
